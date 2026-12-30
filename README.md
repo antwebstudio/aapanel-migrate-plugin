@@ -5,6 +5,9 @@ plain Nginx or Apache. You can also copy a single folder or database.
 
 A website is copied with its whole app, not only the public folder, also when the public folder is a link into a release
 (`public_html` → `current/public`). Its database comes from the settings of the website: `.env`, `wp-config.php` or aaPanel.
+The plugin also turns on the PHP function `symlink()`, for the PHP version of the website only, because apps such as Laravel
+need it. The other disabled functions stay disabled.
+
 Turn on **All MySQL databases on that server** to copy the other databases too. Sign in as root to see all of them.
 
 ## Install

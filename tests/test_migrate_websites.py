@@ -256,6 +256,60 @@ class DatabaseSettings(unittest.TestCase):
                 self.assertEqual(calls["_apply_changes"].call_args[0][-1], changes)
 
 
+class PhpSymlink(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.enterContext(mock.patch.object(core, "PHP_FOLDER", folder.name))
+        self.call = self.enterContext(mock.patch.object(core.subprocess, "call", return_value=0))
+        self.etc = folder.name + "/83/etc"
+        os.makedirs(self.etc)
+
+    def write(self, line, name="php.ini"):
+        with open(self.etc + "/" + name, "wb") as f:
+            f.write(b"; caf\xe9, symlink\r\n;disable_functions = symlink\n" + line.encode() + b"\nmemory_limit = 128M\n")
+
+    def read(self, name="php.ini"):
+        with open(self.etc + "/" + name, "rb") as f:
+            text = f.read()
+        self.assertTrue(text.startswith(b"; caf\xe9, symlink\r\n;disable_functions = symlink\n"))
+        return text.decode("latin-1").splitlines()[2:]
+
+    def test_only_symlink_is_taken_out(self):
+        for before, after in (("exec,symlink,system", "exec,system"), ("symlink,exec", "exec"), ("exec, symlink", "exec"),
+                              ("symlink", ""), ("symlink,exec,symlink", "exec"), ('"exec,symlink"', '"exec"'),
+                              ("exec,SYMLINK ; symlink stays", "exec ; symlink stays")):
+            self.write("disable_functions = " + before)
+            os.chmod(self.etc + "/php.ini", 0o640)
+            self.assertTrue(core.symlink_is_off("83"))
+            self.assertEqual(core.enable_php_symlink("83"), (True, ""))
+            self.assertEqual(self.read(), ["disable_functions = " + after, "memory_limit = 128M"])
+            self.assertFalse(core.symlink_is_off("83"))
+            self.assertEqual(os.stat(self.etc + "/php.ini").st_mode & 0o777, 0o640)
+        self.assertEqual(os.listdir(self.etc), ["php.ini"])
+
+    def test_nothing_happens_when_it_is_on(self):
+        for line in ("disable_functions = exec,readlink,my_symlink", "disable_functions =", "x = symlink"):
+            self.write(line)
+            self.assertEqual(core.enable_php_symlink("83"), (False, ""))
+            self.assertEqual(self.read()[0], line)
+        self.assertEqual(core.enable_php_symlink("00"), (False, ""))
+        self.call.assert_not_called()
+
+    def test_the_command_line_has_its_own_file(self):
+        self.write("disable_functions = exec")
+        self.write("disable_functions = exec,symlink", "php-cli.ini")
+        self.assertEqual(core.enable_php_symlink("83"), (True, ""))
+        self.assertEqual(self.read("php-cli.ini")[0], "disable_functions = exec")
+        self.assertEqual(self.call.call_args_list, [mock.call(["/etc/init.d/php-fpm-83", "reload"], stdin=mock.ANY,
+                                                              stdout=mock.ANY, stderr=mock.ANY)])
+
+    def test_says_when_php_was_not_reloaded(self):
+        self.write("disable_functions = symlink")
+        self.call.return_value = 1
+        self.assertIn("could not be reloaded", core.enable_php_symlink("83")[1])
+
+
 class PanelApi(unittest.TestCase):
     def test_is_only_open_while_needed(self):
         for config in ({"open": False, "token": "t", "limit_addr": ["8.8.8.8"]},

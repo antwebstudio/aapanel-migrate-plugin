@@ -293,6 +293,8 @@ class bt_main {
         $chown_error = "";
         $broken_symlinks = [];
         $php_symlink_issues = [];
+        $php_symlink_enabled = "";
+        $php_symlink_warning = "";
         $laravel = null;
         $auto_delete_symlinks = false;
         $symlinks_deleted = [];
@@ -311,6 +313,8 @@ class bt_main {
                 $chown_error = isset($data['chown_error']) ? $data['chown_error'] : "";
                 $broken_symlinks = isset($data['broken_symlinks']) ? $data['broken_symlinks'] : [];
                 $php_symlink_issues = isset($data['php_symlink_issues']) ? $data['php_symlink_issues'] : [];
+                $php_symlink_enabled = isset($data['php_symlink_enabled']) ? $data['php_symlink_enabled'] : "";
+                $php_symlink_warning = isset($data['php_symlink_warning']) ? $data['php_symlink_warning'] : "";
                 $laravel = isset($data['laravel']) ? $data['laravel'] : null;
                 $auto_delete_symlinks = isset($data['auto_delete_symlinks']) ? $data['auto_delete_symlinks'] : false;
                 $symlinks_deleted = isset($data['symlinks_deleted']) ? $data['symlinks_deleted'] : [];
@@ -374,6 +378,8 @@ class bt_main {
             "chown_error" => $chown_error,
             "broken_symlinks" => $broken_symlinks,
             "php_symlink_issues" => $php_symlink_issues,
+            "php_symlink_enabled" => $php_symlink_enabled,
+            "php_symlink_warning" => $php_symlink_warning,
             "laravel" => $laravel,
             "auto_delete_symlinks" => $auto_delete_symlinks,
             "symlinks_deleted" => $symlinks_deleted,

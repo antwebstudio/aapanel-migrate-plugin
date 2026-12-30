@@ -646,6 +646,7 @@
                         <strong>&#9888; PHP symlink() function is disabled</strong>
                         <div id="symlink-reminder-body" style="margin-top: 6px;"></div>
                     </div>
+                    <div id="symlink-enabled-status" style="font-size: 13px; margin-bottom: 10px;"></div>
                     <div id="symlink-autodelete-status" style="font-size: 13px; margin-bottom: 10px;"></div>
                     <div id="broken-links-box" style="display: none;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
@@ -1685,6 +1686,7 @@
             $('#laravel-body').html('');
             $('#symlink-reminder').hide();
             $('#symlink-reminder-body').html('');
+            $('#symlink-enabled-status').text('');
             $('#symlink-autodelete-status').text('');
             $('#broken-links-box').hide();
             $('#broken-links-list').html('');
@@ -1724,6 +1726,9 @@
             } else {
                 $('#laravel-box').hide();
             }
+
+            var symlink_text = rdata.php_symlink_warning || (rdata.php_symlink_enabled ? 'The PHP function symlink() was turned on for PHP ' + rdata.php_symlink_enabled + '.' : '');
+            $('#symlink-enabled-status').text(symlink_text).css('color', rdata.php_symlink_warning ? 'var(--accent-danger)' : 'var(--accent-success)');
 
             var issues = rdata.php_symlink_issues || [];
             if (issues.length) {

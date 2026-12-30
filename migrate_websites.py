@@ -1030,8 +1030,9 @@ def _finish(config, job, item, site, local):
               and c["command"] not in ("fusion:sync", "storage:link")]
     if laravel.get("error") or failed:
         job.note(item, "Laravel: %s" % (laravel.get("error") or "%s failed. See the log." % ", ".join(failed)))
-    if site["app"] == "laravel" and result["php_symlink_issues"]:
-        job.note(item, "The PHP function symlink() is turned off here. Laravel needs it for storage:link.")
+    if result["php_symlink_warning"] or result["php_symlink_issues"]:
+        job.note(item, "The PHP function symlink() was not turned on. %s" % (
+            result["php_symlink_warning"] or "Take it out of the disabled functions of this PHP version in aaPanel."))
 
 
 def clean_up(config):

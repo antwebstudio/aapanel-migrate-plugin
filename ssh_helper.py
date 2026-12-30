@@ -869,22 +869,66 @@ def get_site_php_version(site_name):
                 pass
     return None
 
-def check_disable_functions(ini_path):
-    # Returns (is_symlink_disabled, disabled_functions_list)
+PHP_FOLDER = "/www/server/php"
+# The setting with symlink in its list of functions. readlink is another one.
+SYMLINK_OFF = re.compile(r"(?im)^([ \t]*disable_functions[ \t]*=[^;\n]*?)(?:,[ \t]*symlink(?!\w)|(?<!\w)symlink(?!\w)[ \t]*,?[ \t]*)")
+
+def php_ini_files(php_version):
+    # Commands such as artisan use php-cli.ini when it exists
+    paths = [os.path.join(PHP_FOLDER, str(php_version), "etc", name) for name in ("php.ini", "php-cli.ini")]
+    return [p for p in paths if os.path.isfile(p)]
+
+def read_ini(path):
+    # latin-1 keeps every byte as it is
+    with open(path, "r", encoding="latin-1", newline="") as f:
+        return f.read()
+
+def symlink_is_off(php_version):
     try:
-        with open(ini_path, "r") as f:
-            for line in f:
-                stripped = line.strip()
-                if not stripped or stripped.startswith(';'):
-                    continue
-                if stripped.lower().startswith('disable_functions') and '=' in stripped:
-                    val = stripped.split('=', 1)[1].strip()
-                    funcs = [x.strip() for x in val.split(',') if x.strip()]
-                    disabled = any(f_.lower() == 'symlink' for f_ in funcs)
-                    return disabled, funcs
-        return False, []
-    except Exception:
-        return False, []
+        return any(SYMLINK_OFF.search(read_ini(path)) for path in php_ini_files(php_version))
+    except OSError:
+        return False
+
+def enable_php_symlink(php_version):
+    # Takes symlink out of the disabled functions of this PHP version. Returns
+    # (changed, warning). The other disabled functions stay disabled.
+    changed = False
+    for path in php_ini_files(php_version):
+        try:
+            text = read_ini(path)
+            new_text = text
+            while SYMLINK_OFF.search(new_text):
+                new_text = SYMLINK_OFF.sub(r"\1", new_text)
+            if new_text == text:
+                continue
+            # A half written php.ini would stop every website that uses it
+            path = os.path.realpath(path)
+            temporary = path + ".antweb_tmp"
+            try:
+                with open(temporary, "w", encoding="latin-1", newline="") as f:
+                    f.write(new_text)
+                info = os.stat(path)
+                os.chmod(temporary, info.st_mode & 0o7777)
+                os.chown(temporary, info.st_uid, info.st_gid)
+                os.replace(temporary, path)
+            finally:
+                if os.path.exists(temporary):
+                    os.remove(temporary)
+            changed = True
+        except OSError as e:
+            return changed, f"{path} could not be changed: {e.strerror}"
+    if not changed:
+        return False, ""
+    # A reload lets running requests finish. Other websites use this PHP too.
+    service = f"php-fpm-{php_version}"
+    for command in ([f"/etc/init.d/{service}", "reload"], ["systemctl", "reload", service],
+                    [f"/etc/init.d/{service}", "restart"], ["systemctl", "restart", service]):
+        try:
+            if subprocess.call(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+                return True, ""
+        except OSError:
+            continue
+    return True, f"PHP {php_version} could not be reloaded. Restart it in aaPanel."
 
 def find_php_versions_with_symlink_disabled():
     # Used when the migrated folder can't be matched to a registered
@@ -892,14 +936,10 @@ def find_php_versions_with_symlink_disabled():
     # which PHP version actually serves it -- report every installed PHP
     # version that currently has symlink() disabled instead.
     result = []
-    php_base = "/www/server/php"
-    if os.path.isdir(php_base):
-        for version in sorted(os.listdir(php_base)):
-            ini_path = os.path.join(php_base, version, "etc", "php.ini")
-            if os.path.exists(ini_path):
-                disabled, _ = check_disable_functions(ini_path)
-                if disabled:
-                    result.append({"version": version})
+    if os.path.isdir(PHP_FOLDER):
+        for version in sorted(os.listdir(PHP_FOLDER)):
+            if symlink_is_off(version):
+                result.append({"version": version})
     return result
 
 def get_php_symlink_issues(local_dir, php_version=None):
@@ -907,9 +947,7 @@ def get_php_symlink_issues(local_dir, php_version=None):
         site_name = get_site_name_by_path(local_dir)
         php_version = get_site_php_version(site_name) if site_name else None
     if php_version:
-        ini_path = "/www/server/php/{0}/etc/php.ini".format(php_version)
-        disabled, _ = check_disable_functions(ini_path)
-        return [{"version": php_version}] if disabled else []
+        return [{"version": php_version}] if symlink_is_off(php_version) else []
     return find_php_versions_with_symlink_disabled()
 
 def find_artisan_dir(base_dir):
@@ -1085,6 +1123,14 @@ def finish_files(config, local_dir, log_out, log_file):
     site_name = get_site_name_by_path(local_dir)
     php_version = get_site_php_version(site_name) if site_name else None
 
+    # Before the Laravel commands: storage:link needs it
+    symlink_enabled, symlink_warning = enable_php_symlink(php_version) if php_version else (False, "")
+    if symlink_enabled:
+        log_out.write(f"Turned on the PHP function symlink() for PHP {php_version}.\n")
+    if symlink_warning:
+        log_out.write(f"Warning: {symlink_warning}\n")
+    log_out.flush()
+
     auto_delete_symlinks_cfg = config.get("auto_delete_symlinks")
     auto_delete_symlinks = bool(auto_delete_symlinks_cfg) and str(auto_delete_symlinks_cfg) in ("1", "True", "true")
 
@@ -1155,6 +1201,8 @@ def finish_files(config, local_dir, log_out, log_file):
         "chown_error": chown_err,
         "broken_symlinks": broken_symlinks,
         "php_symlink_issues": php_symlink_issues,
+        "php_symlink_enabled": php_version if symlink_enabled else "",
+        "php_symlink_warning": symlink_warning,
         "auto_delete_symlinks": auto_delete_symlinks,
         "symlinks_deleted": symlinks_deleted,
         "symlink_delete_errors": symlink_delete_errors,
@@ -1356,51 +1404,14 @@ def fix_php_symlink(config):
         print_result(False, f"Invalid PHP version: {version}")
         return
 
-    ini_path = f"/www/server/php/{version}/etc/php.ini"
-    if not os.path.exists(ini_path):
-        print_result(False, f"php.ini not found for PHP {version} at {ini_path}")
+    if not php_ini_files(version):
+        print_result(False, f"php.ini was not found for PHP {version}.")
         return
-
-    try:
-        with open(ini_path, "r") as f:
-            lines = f.readlines()
-
-        changed = False
-        new_lines = []
-        for line in lines:
-            stripped = line.strip()
-            if not stripped.startswith(';') and stripped.lower().startswith('disable_functions') and '=' in stripped:
-                key_part, val_part = line.split('=', 1)
-                ending = '\n' if val_part.endswith('\n') else ''
-                if ending:
-                    val_part = val_part[:-1]
-                funcs = [x.strip() for x in val_part.split(',') if x.strip()]
-                new_funcs = [x for x in funcs if x.lower() != 'symlink']
-                if len(new_funcs) != len(funcs):
-                    line = key_part + '=' + ','.join(new_funcs) + ending
-                    changed = True
-            new_lines.append(line)
-
-        if changed:
-            with open(ini_path, "w") as f:
-                f.writelines(new_lines)
-    except Exception as e:
-        print_result(False, f"Failed to update php.ini: {str(e)}")
+    changed, warning = enable_php_symlink(version)
+    if warning and not changed or symlink_is_off(version):
+        print_result(False, warning or f"symlink() is still turned off for PHP {version}.")
         return
-
-    restarted = False
-    for cmd in (f"/etc/init.d/php-fpm-{version} restart", f"systemctl restart php-fpm-{version}"):
-        try:
-            if subprocess.call(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) == 0:
-                restarted = True
-                break
-        except Exception:
-            continue
-
-    msg = f"PHP {version} symlink() function enabled."
-    if not restarted:
-        msg += " Warning: could not automatically restart PHP-FPM -- please restart it manually for the change to take effect."
-    print_result(True, msg, {"restarted": restarted})
+    print_result(True, f"symlink() is turned on for PHP {version}. {warning}".strip(), {"restarted": not warning})
 
 if __name__ == "__main__":
     try:
