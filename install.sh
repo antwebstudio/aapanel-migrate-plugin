@@ -4,6 +4,8 @@ export PATH
 
 #Configure the plugin installation directory
 install_path=/www/server/panel/plugin/antweb_ssh_migrate
+# The App Store shows this copy of icon.png
+icon=/www/server/panel/BTPanel/static/img/soft_ico/ico-antweb_ssh_migrate.png
 
 # Script tag that must load on every panel page so the injected "Migrate" tab
 # (static/js/site_tab.js) can attach itself to the website Settings modal
@@ -85,6 +87,8 @@ Install()
 	#==================================================================
 	#Dependent installation begins
 
+	cp -f "$install_path/icon.png" "$icon"
+
 	tpl=$(find_template)
 	if [ -n "$tpl" ]; then
 		patch_template "$tpl"
@@ -112,7 +116,7 @@ Uninstall()
 		unpatch_template "$tpl"
 	fi
 
-	rm -rf $install_path
+	rm -rf "$install_path" "$icon"
 }
 
 #Operational judgment

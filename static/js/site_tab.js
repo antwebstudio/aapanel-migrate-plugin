@@ -53,11 +53,22 @@
     // "env-editor-pane") or whether Vue re-asserts its own inline display
     // style on the real pane sometime after we set it -- !important beats
     // both a plain inline style set once and whatever specificity Vue uses.
+    // Same look as the Claude Connector plugin (aapanel-mcp). Colours that
+    // depend on the light/dark theme are set inline by applyTheme().
+    var BUTTON_AND_FIELD_CSS =
+        '.mig-btn:hover:not([disabled]){border-color:#20a53a !important}' +
+        '.mig-btn:focus-visible{outline:2px solid #20a53a;outline-offset:2px}' +
+        '.mig-btn-primary:hover:not([disabled]){background:#106a22 !important}' +
+        '.mig-input:focus,.mig-select:focus{border-color:#20a53a !important;outline:2px solid rgba(32,165,58,0.3)}' +
+        '.mig-chip:hover,.mig-chip-active{border-color:#15802b !important}' +
+        '.migrate-pane input[type=checkbox]{accent-color:#15802b}';
+
     function ensureHideStyle() {
         if (document.getElementById('antweb-migrate-hide-style')) return;
         var style = document.createElement('style');
         style.id = 'antweb-migrate-hide-style';
-        style.textContent = '.migrate-tab-active > .n-tab-pane:not(.migrate-pane) { display: none !important; }';
+        style.textContent = '.migrate-tab-active > .n-tab-pane:not(.migrate-pane) { display: none !important; }' +
+            BUTTON_AND_FIELD_CSS;
         document.head.appendChild(style);
     }
 
@@ -176,12 +187,17 @@
         var console_ = pane.querySelector('.mig-console');
         if (console_) console_.style.border = '1px solid ' + borderColor;
 
-        return { dark: dark, textColor: textColor, bg: bg, borderColor: borderColor };
+        return {
+            dark: dark, textColor: textColor, bg: bg, borderColor: borderColor,
+            good: dark ? '#5cc97a' : '#15802b',
+            warn: dark ? '#e5b45a' : '#6b4a00',
+            bad: dark ? '#f0907f' : '#8c2415'
+        };
     }
 
     function chipHtml(label, dataAttr, active) {
         return '<span class="mig-chip' + (active ? ' mig-chip-active' : '') + '" ' + dataAttr + ' ' +
-            'style="cursor:pointer;font-size:11px;padding:3px 9px;border-radius:100px;opacity:' + (active ? '1' : '0.55') + ';">' +
+            'style="cursor:pointer;font-size:11px;padding:3px 9px;border-radius:4px;opacity:' + (active ? '1' : '0.75') + ';">' +
             label + '</span>';
     }
 
@@ -198,59 +214,59 @@
 
         pane.innerHTML = '' +
             '<div class="mig-form" style="max-height:640px;overflow-y:auto;padding-right:6px;">' +
-            '<p style="font-size:12px;opacity:0.65;margin:0 0 14px;">Pull files and/or a database for this website from a remote server over SSH. ' +
+            '<p style="font-size:13px;opacity:0.75;margin:0 0 14px;">Pull files and/or a database for this website from a remote server over SSH. ' +
             'Files transfer via rsync into this site\'s own web root; the database is exported with mysqldump and imported into a matching local database.</p>' +
 
             '<div style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">SSH Source Node</label>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">SSH Source Node</label>' +
             '<div style="display:flex;gap:8px;align-items:center;">' +
-            '<select class="mig-select mig-node-select" style="flex:1;height:32px;border-radius:6px;">' +
+            '<select class="mig-select mig-node-select" style="flex:1;height:36px;border-radius:4px;padding:0 10px;font-size:14px;">' +
             '<option value="">-- Loading nodes... --</option></select>' +
             '<button type="button" class="mig-btn mig-btn-secondary mig-refresh-nodes" title="Refresh nodes list" ' +
-            'style="height:32px;padding:0 10px;border-radius:6px;background:transparent;cursor:pointer;">&#8635;</button>' +
+            'style="height:36px;padding:0 10px;border-radius:4px;background:transparent;cursor:pointer;">&#8635;</button>' +
             '</div>' +
-            '<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px;opacity:0.75;cursor:pointer;">' +
+            '<label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;opacity:0.75;cursor:pointer;">' +
             '<input type="checkbox" class="mig-custom-toggle"> Use custom SSH parameters' +
             '</label>' +
             '</div>' +
 
-            '<div class="mig-custom-box" style="display:none;border-radius:8px;padding:14px;margin-bottom:14px;">' +
+            '<div class="mig-custom-box" style="display:none;border-radius:4px;padding:14px;margin-bottom:14px;">' +
             '<div style="display:flex;gap:10px;margin-bottom:10px;">' +
-            '<div style="flex:2;"><label style="display:block;font-size:12px;margin-bottom:4px;">Host / IP</label>' +
-            '<input type="text" class="mig-input mig-host" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;" placeholder="192.168.1.10"></div>' +
-            '<div style="flex:1;"><label style="display:block;font-size:12px;margin-bottom:4px;">Port</label>' +
-            '<input type="number" class="mig-input mig-port" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;" value="22"></div>' +
-            '<div style="flex:1;"><label style="display:block;font-size:12px;margin-bottom:4px;">User</label>' +
-            '<input type="text" class="mig-input mig-user" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;" value="root"></div>' +
+            '<div style="flex:2;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Host / IP</label>' +
+            '<input type="text" class="mig-input mig-host" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" placeholder="192.168.1.10"></div>' +
+            '<div style="flex:1;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Port</label>' +
+            '<input type="number" class="mig-input mig-port" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" value="22"></div>' +
+            '<div style="flex:1;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">User</label>' +
+            '<input type="text" class="mig-input mig-user" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" value="root"></div>' +
             '</div>' +
-            '<div style="margin-bottom:10px;"><label style="display:block;font-size:12px;margin-bottom:4px;">Auth Type</label>' +
-            '<select class="mig-select mig-auth-type" style="width:100%;height:30px;border-radius:6px;">' +
+            '<div style="margin-bottom:10px;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Auth Type</label>' +
+            '<select class="mig-select mig-auth-type" style="width:100%;height:36px;border-radius:4px;padding:0 10px;font-size:14px;">' +
             '<option value="password">Password</option><option value="key">Private Key</option></select></div>' +
             '<div class="mig-password-group" style="margin-bottom:10px;">' +
-            '<label style="display:block;font-size:12px;margin-bottom:4px;">Password</label>' +
-            '<input type="password" class="mig-input mig-password" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;"></div>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Password</label>' +
+            '<input type="password" class="mig-input mig-password" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;"></div>' +
             '<div class="mig-key-group" style="display:none;margin-bottom:10px;">' +
-            '<label style="display:block;font-size:12px;margin-bottom:4px;">Private Key</label>' +
-            '<textarea class="mig-input mig-key" rows="4" style="width:100%;box-sizing:border-box;border-radius:6px;padding:8px;font-family:Consolas,Monaco,monospace;font-size:12px;" ' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Private Key</label>' +
+            '<textarea class="mig-input mig-key" rows="4" style="width:100%;box-sizing:border-box;border-radius:4px;padding:8px;font-family:Menlo,Consolas,monospace;font-size:12px;" ' +
             'placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea></div>' +
             '<div style="display:flex;align-items:center;gap:10px;">' +
             '<button type="button" class="mig-btn mig-btn-secondary mig-test-conn" ' +
-            'style="padding:6px 14px;border-radius:6px;background:transparent;cursor:pointer;">Test Connection</button>' +
+            'style="padding:6px 12px;border-radius:4px;background:transparent;font-size:13px;line-height:1.4;cursor:pointer;">Test Connection</button>' +
             '<span class="mig-test-status" style="font-size:12px;"></span>' +
             '</div>' +
             '</div>' +
 
             '<div style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">What to migrate</label>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">What to migrate</label>' +
             '<div style="display:flex;gap:20px;flex-wrap:wrap;">' +
-            '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;"><input type="checkbox" class="mig-files-toggle" checked> Files</label>' +
-            '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;"><input type="checkbox" class="mig-db-toggle" checked> Database</label>' +
+            '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" class="mig-files-toggle" checked> Files</label>' +
+            '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" class="mig-db-toggle" checked> Database</label>' +
             '</div>' +
             '</div>' +
 
             '<div class="mig-remote-path-section" style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Remote Source Path</label>' +
-            '<input type="text" class="mig-input mig-remote-dir" style="width:100%;height:32px;box-sizing:border-box;border-radius:6px;padding:0 8px;" placeholder="/www/wwwroot/my_site">' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Remote Source Path</label>' +
+            '<input type="text" class="mig-input mig-remote-dir" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" placeholder="/www/wwwroot/my_site">' +
             '<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">' +
             chipHtml('/www/wwwroot/', 'data-fill="/www/wwwroot/"', false) +
             chipHtml('/root/', 'data-fill="/root/"', false) +
@@ -260,27 +276,27 @@
 
             '<div class="mig-files-section">' +
             '<div style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Destination (this website)</label>' +
-            '<div class="mig-dest-hint" style="font-family:Consolas,Monaco,monospace;font-size:12px;opacity:0.75;">Resolving website path...</div>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Destination (this website)</label>' +
+            '<div class="mig-dest-hint" style="font-family:Menlo,Consolas,monospace;font-size:12px;opacity:0.75;">Resolving website path...</div>' +
             '</div>' +
 
             '<div style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Exclude Folders</label>' +
-            '<input type="text" class="mig-input mig-exclude" style="width:100%;height:32px;box-sizing:border-box;border-radius:6px;padding:0 8px;" value="">' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Exclude Folders</label>' +
+            '<input type="text" class="mig-input mig-exclude" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" value="">' +
             '<div class="mig-exclude-chips" style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">' + excludeChips + '</div>' +
             '</div>' +
 
             '<div style="display:flex;gap:20px;margin-bottom:16px;flex-wrap:wrap;">' +
-            '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;"><input type="checkbox" class="mig-sync-mode"> Sync Mode (delete local extras)</label>' +
-            '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;"><input type="checkbox" class="mig-overwrite" checked> Overwrite existing</label>' +
-            '<label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;"><input type="checkbox" class="mig-auto-delete-symlinks"> Auto-delete broken symlinks</label>' +
+            '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" class="mig-sync-mode"> Sync Mode (delete local extras)</label>' +
+            '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" class="mig-overwrite" checked> Overwrite existing</label>' +
+            '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" class="mig-auto-delete-symlinks"> Auto-delete broken symlinks</label>' +
             '</div>' +
             '</div>' +
 
             '<div class="mig-db-section">' +
             '<div style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Database Credentials Source</label>' +
-            '<select class="mig-select mig-db-source-mode" style="width:100%;height:32px;border-radius:6px;">' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Database Credentials Source</label>' +
+            '<select class="mig-select mig-db-source-mode" style="width:100%;height:36px;border-radius:4px;padding:0 10px;font-size:14px;">' +
             '<option value="env">Read from remote .env file</option>' +
             '<option value="wp_config">Read from remote wp-config.php (WordPress)</option>' +
             '<option value="manual">Enter credentials manually</option>' +
@@ -288,89 +304,89 @@
             '</div>' +
 
             '<div class="mig-db-env-group" style="margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Remote .env File</label>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Remote .env File</label>' +
             '<div class="mig-env-scan-status" style="font-size:12px;margin-bottom:6px;opacity:0.85;">Enter the remote source path above to search for a .env file.</div>' +
-            '<select class="mig-select mig-db-env-select" style="display:none;width:100%;height:32px;border-radius:6px;"></select>' +
+            '<select class="mig-select mig-db-env-select" style="display:none;width:100%;height:36px;border-radius:4px;padding:0 10px;font-size:14px;"></select>' +
             '</div>' +
 
             '<div class="mig-db-wpconfig-group" style="display:none;margin-bottom:14px;">' +
-            '<label style="display:block;font-size:12px;font-weight:600;margin-bottom:6px;">Remote wp-config.php Path</label>' +
-            '<input type="text" class="mig-input mig-db-wpconfig-path" style="width:100%;height:32px;box-sizing:border-box;border-radius:6px;padding:0 8px;" placeholder="/www/wwwroot/my_site/wp-config.php">' +
-            '<div style="font-size:11px;opacity:0.6;margin-top:4px;">DB_NAME/DB_USER/DB_PASSWORD/DB_HOST are read from this file on the remote server when migration starts.</div>' +
+            '<label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Remote wp-config.php Path</label>' +
+            '<input type="text" class="mig-input mig-db-wpconfig-path" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" placeholder="/www/wwwroot/my_site/wp-config.php">' +
+            '<div style="font-size:13px;opacity:0.7;margin-top:4px;">DB_NAME/DB_USER/DB_PASSWORD/DB_HOST are read from this file on the remote server when migration starts.</div>' +
             '</div>' +
 
             '<div class="mig-db-manual-group" style="display:none;">' +
             '<div style="display:flex;gap:10px;margin-bottom:10px;">' +
-            '<div style="flex:2;"><label style="display:block;font-size:12px;margin-bottom:4px;">Remote DB Host</label>' +
-            '<input type="text" class="mig-input mig-db-host" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;" value="127.0.0.1"></div>' +
-            '<div style="flex:1;"><label style="display:block;font-size:12px;margin-bottom:4px;">Port</label>' +
-            '<input type="number" class="mig-input mig-db-port" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;" value="3306"></div>' +
+            '<div style="flex:2;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Remote DB Host</label>' +
+            '<input type="text" class="mig-input mig-db-host" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" value="127.0.0.1"></div>' +
+            '<div style="flex:1;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Port</label>' +
+            '<input type="number" class="mig-input mig-db-port" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;" value="3306"></div>' +
             '</div>' +
             '<div style="display:flex;gap:10px;margin-bottom:10px;">' +
-            '<div style="flex:1;"><label style="display:block;font-size:12px;margin-bottom:4px;">Database Name</label>' +
-            '<input type="text" class="mig-input mig-db-name" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;"></div>' +
-            '<div style="flex:1;"><label style="display:block;font-size:12px;margin-bottom:4px;">Username</label>' +
-            '<input type="text" class="mig-input mig-db-user" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;"></div>' +
+            '<div style="flex:1;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Database Name</label>' +
+            '<input type="text" class="mig-input mig-db-name" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;"></div>' +
+            '<div style="flex:1;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Username</label>' +
+            '<input type="text" class="mig-input mig-db-user" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;"></div>' +
             '</div>' +
-            '<div style="margin-bottom:14px;"><label style="display:block;font-size:12px;margin-bottom:4px;">Password</label>' +
-            '<input type="password" class="mig-input mig-db-password" style="width:100%;height:30px;box-sizing:border-box;border-radius:6px;padding:0 8px;"></div>' +
+            '<div style="margin-bottom:14px;"><label style="display:block;font-size:13px;font-weight:600;margin-bottom:5px;">Password</label>' +
+            '<input type="password" class="mig-input mig-db-password" style="width:100%;height:36px;box-sizing:border-box;border-radius:4px;padding:0 10px;font-size:14px;"></div>' +
             '</div>' +
 
-            '<div style="font-size:11px;opacity:0.6;margin-bottom:16px;">A matching local database, user, and grants are created automatically; the dump is imported and registered in aaPanel.</div>' +
+            '<div style="font-size:13px;opacity:0.7;margin-bottom:16px;">A matching local database, user, and grants are created automatically; the dump is imported and registered in aaPanel.</div>' +
             '</div>' +
 
             '<div class="mig-form-status" style="font-size:12px;margin-bottom:8px;min-height:16px;"></div>' +
             '<button type="button" class="mig-btn mig-btn-primary mig-start-btn" ' +
-            'style="width:100%;padding:9px 0;border:none;border-radius:6px;background:#1a94ff;color:#fff;font-weight:600;cursor:pointer;">Start Migration</button>' +
+            'style="padding:11px 24px;border:1px solid #15802b;border-radius:4px;background:#15802b;color:#fff;font-size:16px;line-height:1.4;font-weight:600;cursor:pointer;">Start Migration</button>' +
             '<button type="button" class="mig-btn mig-btn-secondary mig-history-btn" ' +
-            'style="width:100%;padding:7px 0;margin-top:8px;border-radius:6px;background:transparent;cursor:pointer;">View Transfer History</button>' +
+            'style="padding:6px 12px;margin-left:14px;border-radius:4px;background:transparent;font-size:13px;line-height:1.4;cursor:pointer;">View Transfer History</button>' +
             '</div>' +
 
-            '<div class="mig-transfer-panel" style="display:none;position:absolute;top:0;left:0;right:0;bottom:0;border-radius:8px;padding:18px;box-sizing:border-box;flex-direction:column;justify-content:space-between;overflow-y:auto;">' +
+            '<div class="mig-transfer-panel" style="display:none;position:absolute;top:0;left:0;right:0;bottom:0;border-radius:4px;padding:18px;box-sizing:border-box;flex-direction:column;justify-content:space-between;overflow-y:auto;">' +
             '<div>' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
-            '<span style="font-weight:700;font-size:13px;">Migration Telemetry</span>' +
-            '<span class="mig-status-badge" style="font-size:11px;font-weight:600;padding:3px 8px;border-radius:100px;background:rgba(245,158,11,0.15);color:#f59e0b;">RUNNING</span>' +
+            '<span style="font-weight:600;font-size:18px;">Migration Telemetry</span>' +
+            '<span class="mig-status-badge" style="font-size:12px;padding:2px 8px;border-radius:4px;">RUNNING</span>' +
             '</div>' +
-            '<div class="mig-reconnect-banner" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:6px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);font-size:12px;">' +
+            '<div class="mig-reconnect-banner" style="display:none;margin-bottom:12px;padding:10px 14px;border-radius:4px;background:rgba(245,158,11,0.13);font-size:12px;">' +
             '<span class="mig-reconnect-msg"></span> ' +
             '<button type="button" class="mig-btn mig-btn-secondary mig-reconnect-btn" ' +
             'style="font-size:11px;padding:3px 10px;border-radius:4px;cursor:pointer;background:transparent;margin-left:6px;">Check Now</button>' +
             '</div>' +
-            '<div style="height:8px;border-radius:8px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:12px;">' +
-            '<div class="mig-progress-bar" style="height:100%;width:0%;background:#1a94ff;border-radius:8px;transition:width .4s ease;"></div>' +
+            '<div style="height:8px;border-radius:4px;background:rgba(128,128,128,0.2);overflow:hidden;margin-bottom:12px;">' +
+            '<div class="mig-progress-bar" style="height:100%;width:0%;background:#15802b;border-radius:4px;transition:width .4s ease;"></div>' +
             '</div>' +
             '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;">' +
-            '<div style="text-align:center;"><div style="font-size:10px;opacity:0.6;text-transform:uppercase;">Progress</div><div class="mig-metric-progress" style="font-size:14px;font-weight:600;">0%</div></div>' +
-            '<div style="text-align:center;"><div style="font-size:10px;opacity:0.6;text-transform:uppercase;">Speed</div><div class="mig-metric-speed" style="font-size:14px;font-weight:600;">--</div></div>' +
-            '<div style="text-align:center;"><div style="font-size:10px;opacity:0.6;text-transform:uppercase;">ETA</div><div class="mig-metric-eta" style="font-size:14px;font-weight:600;">--:--:--</div></div>' +
+            '<div ><div style="font-size:13px;opacity:0.7;">Progress</div><div class="mig-metric-progress" style="font-size:16px;font-weight:600;">0%</div></div>' +
+            '<div ><div style="font-size:13px;opacity:0.7;">Speed</div><div class="mig-metric-speed" style="font-size:16px;font-weight:600;">--</div></div>' +
+            '<div ><div style="font-size:13px;opacity:0.7;">ETA</div><div class="mig-metric-eta" style="font-size:16px;font-weight:600;">--:--:--</div></div>' +
             '</div>' +
-            '<label style="display:block;font-size:11px;opacity:0.6;margin-bottom:4px;">Console Log</label>' +
-            '<div class="mig-console" style="background:rgba(0,0,0,0.75);color:#fca5a5;border-radius:6px;padding:10px;height:220px;overflow-y:auto;font-family:Consolas,Monaco,monospace;font-size:11.5px;line-height:1.5;"></div>' +
+            '<label style="display:block;font-size:13px;opacity:0.7;margin-bottom:4px;">Console Log</label>' +
+            '<div class="mig-console" style="background:rgba(128,128,128,0.08);border-radius:4px;padding:10px;height:220px;overflow-y:auto;font-family:Menlo,Consolas,monospace;font-size:11.5px;line-height:1.5;"></div>' +
             '<div class="mig-postmigrate" style="display:none;margin-top:14px;">' +
-            '<div class="mig-chown-status" style="font-size:11.5px;margin-bottom:10px;"></div>' +
-            '<div class="mig-laravel-box" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:6px;background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.4);font-size:12px;">' +
+            '<div class="mig-chown-status" style="font-size:13px;margin-bottom:10px;"></div>' +
+            '<div class="mig-laravel-box" style="display:none;margin-bottom:12px;padding:10px 14px;border-radius:4px;background:rgba(32,165,58,0.1);font-size:12px;">' +
             '<strong>Laravel application detected</strong>' +
             '<div class="mig-laravel-body" style="margin-top:6px;opacity:0.9;"></div>' +
             '</div>' +
-            '<div class="mig-symlink-reminder" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:6px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);font-size:12px;">' +
+            '<div class="mig-symlink-reminder" style="display:none;margin-bottom:12px;padding:10px 14px;border-radius:4px;background:rgba(245,158,11,0.13);font-size:12px;">' +
             '<strong>&#9888; PHP symlink() function is disabled</strong>' +
             '<div class="mig-symlink-reminder-body" style="margin-top:6px;opacity:0.9;"></div>' +
             '</div>' +
-            '<div class="mig-symlink-autodelete-status" style="font-size:11.5px;margin-bottom:10px;"></div>' +
+            '<div class="mig-symlink-autodelete-status" style="font-size:13px;margin-bottom:10px;"></div>' +
             '<div class="mig-broken-links-box" style="display:none;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
             '<label style="font-size:12px;font-weight:600;">Broken Symlinks Found In Migrated Folder</label>' +
             '<button type="button" class="mig-btn mig-btn-secondary mig-delete-symlinks-btn" ' +
-            'style="font-size:11px;padding:4px 10px;border-radius:6px;cursor:pointer;background:transparent;">Delete Selected</button>' +
+            'style="font-size:11px;padding:4px 10px;border-radius:4px;cursor:pointer;background:transparent;">Delete Selected</button>' +
             '</div>' +
-            '<div class="mig-broken-links-list" style="max-height:150px;overflow-y:auto;font-size:11.5px;font-family:Consolas,Monaco,monospace;"></div>' +
+            '<div class="mig-broken-links-list" style="max-height:150px;overflow-y:auto;font-size:11.5px;font-family:Menlo,Consolas,monospace;"></div>' +
             '</div>' +
             '</div>' +
             '</div>' +
             '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px;">' +
-            '<button type="button" class="mig-btn mig-cancel-btn" style="padding:7px 16px;border:none;border-radius:6px;background:#ed4014;color:#fff;cursor:pointer;">Abort</button>' +
-            '<button type="button" class="mig-btn mig-close-panel-btn" style="display:none;padding:7px 16px;border:none;border-radius:6px;background:rgba(128,128,128,0.3);cursor:pointer;">Close</button>' +
+            '<button type="button" class="mig-btn mig-btn-secondary mig-cancel-btn" style="padding:6px 12px;border-radius:4px;background:transparent;font-size:13px;line-height:1.4;cursor:pointer;">Abort</button>' +
+            '<button type="button" class="mig-btn mig-btn-secondary mig-close-panel-btn" style="display:none;padding:6px 12px;border-radius:4px;background:transparent;font-size:13px;line-height:1.4;cursor:pointer;">Close</button>' +
             '</div>' +
             '</div>';
         return pane;
@@ -385,11 +401,11 @@
         var box = document.createElement('div');
         box.style.cssText = 'width:640px;max-width:90vw;max-height:80vh;display:flex;flex-direction:column;' +
             'background:' + (theme.dark ? '#1e1e1e' : '#fff') + ';color:' + theme.textColor + ';' +
-            'border-radius:10px;box-shadow:0 20px 50px rgba(0,0,0,0.4);overflow:hidden;';
+            'border-radius:4px;box-shadow:0 20px 50px rgba(0,0,0,0.4);overflow:hidden;';
 
         var header = document.createElement('div');
         header.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid ' + theme.borderColor + ';flex-shrink:0;';
-        header.innerHTML = '<span style="font-weight:700;font-size:14px;">' + title + '</span>' +
+        header.innerHTML = '<span style="font-weight:600;font-size:16px;">' + title + '</span>' +
             '<span class="mig-overlay-close" style="cursor:pointer;font-size:16px;opacity:0.6;">&times;</span>';
 
         var body = document.createElement('div');
@@ -649,8 +665,8 @@
             }
 
             startBtn.disabled = !ready;
-            startBtn.style.opacity = ready ? '1' : '0.5';
-            startBtn.style.cursor = ready ? 'pointer' : 'not-allowed';
+            startBtn.style.opacity = ready ? '1' : '0.55';
+            startBtn.style.cursor = ready ? 'pointer' : 'default';
         }
 
         customToggle.addEventListener('change', function () {
@@ -717,7 +733,7 @@
             var res = gatherSshArgs();
             if (res.error) {
                 envScanStatus.textContent = res.error;
-                envScanStatus.style.color = '#ed4014';
+                envScanStatus.style.color = theme.bad;
                 refreshStartButtonState();
                 return;
             }
@@ -735,19 +751,19 @@
                 var list = (data && data.status && data.data) || [];
                 if (!data || !data.status) {
                     envScanStatus.textContent = (data && (data.message || data.msg)) || 'Failed to scan for .env files.';
-                    envScanStatus.style.color = '#ed4014';
+                    envScanStatus.style.color = theme.bad;
                     refreshStartButtonState();
                     return;
                 }
                 if (!list.length) {
                     envScanStatus.textContent = 'No .env file found under the remote source path.';
-                    envScanStatus.style.color = '#ed4014';
+                    envScanStatus.style.color = theme.bad;
                     refreshStartButtonState();
                     return;
                 }
                 if (list.length === 1) {
                     envScanStatus.textContent = 'Detected .env file: ' + list[0];
-                    envScanStatus.style.color = '#10b981';
+                    envScanStatus.style.color = theme.good;
                     envSelect.innerHTML = '<option value="' + list[0] + '">' + list[0] + '</option>';
                 } else {
                     envScanStatus.textContent = 'Multiple .env files found -- select one:';
@@ -823,7 +839,7 @@
         ourPane.querySelectorAll('.mig-exclude-chips .mig-chip').forEach(function (chip) {
             chip.addEventListener('click', function () {
                 var active = chip.classList.toggle('mig-chip-active');
-                chip.style.opacity = active ? '1' : '0.55';
+                chip.style.opacity = active ? '1' : '0.75';
                 var val = chip.getAttribute('data-val');
                 var current = excludeInput.value.split(',').map(function (s) { return s.trim(); }).filter(function (s) { return s; });
                 var idx = current.indexOf(val);
@@ -855,7 +871,7 @@
             var res = gatherSshArgs();
             if (res.error) {
                 testStatus.textContent = res.error;
-                testStatus.style.color = '#ed4014';
+                testStatus.style.color = theme.bad;
                 return;
             }
             testStatus.textContent = 'Testing...';
@@ -863,7 +879,7 @@
             requestPlugin('test_connection', res.args, function (data) {
                 var msg = (data && (data.message || data.msg)) || 'Connection check completed.';
                 testStatus.textContent = msg;
-                testStatus.style.color = (data && data.status) ? '#19be6b' : '#ed4014';
+                testStatus.style.color = (data && data.status) ? theme.good : theme.bad;
             });
         });
 
@@ -879,9 +895,9 @@
             var html = '';
             lines.forEach(function (line) {
                 if (!line) return;
-                var color = '#fca5a5';
-                if (line.indexOf('Error') > -1 || line.indexOf('failed') > -1) color = '#ef4444';
-                else if (line.indexOf('completed successfully') > -1) color = '#10b981';
+                var color = 'inherit';
+                if (line.indexOf('Error') > -1 || line.indexOf('failed') > -1) color = theme.bad;
+                else if (line.indexOf('completed successfully') > -1) color = theme.good;
                 html += '<div style="margin-bottom:3px;white-space:pre-wrap;color:' + color + ';">' + line + '</div>';
             });
             consoleEl.innerHTML = html;
@@ -913,10 +929,10 @@
 
             if (data.chown_ok === false) {
                 chownStatusEl.textContent = 'Warning: failed to set ownership to www:www -- ' + (data.chown_error || 'unknown error');
-                chownStatusEl.style.color = '#ef4444';
+                chownStatusEl.style.color = theme.bad;
             } else if (data.chown_ok === true) {
                 chownStatusEl.textContent = 'Ownership of all migrated folders and files set to www:www.';
-                chownStatusEl.style.color = '#10b981';
+                chownStatusEl.style.color = theme.good;
             } else {
                 chownStatusEl.textContent = '';
             }
@@ -926,12 +942,12 @@
                 laravelBox.style.display = '';
                 var lhtml = 'Found <code>artisan</code> at <code>' + escapeHtml(laravel.artisan_dir) + '</code>.';
                 if (laravel.error) {
-                    lhtml += '<div style="margin-top:6px;color:#ef4444;">' + escapeHtml(laravel.error) + ' Maintenance commands were skipped.</div>';
+                    lhtml += '<div style="margin-top:6px;color:' + theme.bad + ';">' + escapeHtml(laravel.error) + ' Maintenance commands were skipped.</div>';
                 } else if (laravel.commands && laravel.commands.length) {
                     lhtml += '<div style="margin-top:6px;">Ran maintenance commands using PHP ' + escapeHtml(laravel.php_version) + ':</div>';
                     lhtml += '<ul style="margin:6px 0 0;padding-left:18px;">';
                     laravel.commands.forEach(function (c) {
-                        var color = c.ok ? '#10b981' : '#ef4444';
+                        var color = c.ok ? theme.good : theme.bad;
                         lhtml += '<li style="margin-bottom:4px;"><code>php artisan ' + escapeHtml(c.command) + '</code> -- ' +
                             '<span style="color:' + color + ';font-weight:600;">' + (c.ok ? 'OK' : 'FAILED') + '</span></li>';
                     });
@@ -951,7 +967,7 @@
                 issues.forEach(function (issue) {
                     html += '<li style="margin-bottom:6px;">PHP ' + escapeHtml(issue.version) + ' &mdash; ' +
                         '<button type="button" class="mig-btn mig-btn-secondary mig-fix-symlink-btn" data-version="' + escapeHtml(issue.version) + '" ' +
-                        'style="font-size:11px;padding:3px 8px;border-radius:4px;cursor:pointer;background:transparent;">Enable symlink()</button> ' +
+                        'style="font-size:12px;padding:3px 8px;border-radius:4px;cursor:pointer;background:transparent;border:1px solid ' + theme.borderColor + ';color:' + theme.textColor + ';">Enable symlink()</button> ' +
                         '<span class="mig-fix-symlink-status" data-version="' + escapeHtml(issue.version) + '" style="font-size:11px;"></span></li>';
                 });
                 html += '</ul>';
@@ -967,7 +983,7 @@
                         requestPlugin('fix_php_symlink', { version: version }, function (res) {
                             var msg = (res && (res.message || res.msg)) || 'Done.';
                             statusEl.textContent = msg;
-                            statusEl.style.color = (res && res.status) ? '#10b981' : '#ef4444';
+                            statusEl.style.color = (res && res.status) ? theme.good : theme.bad;
                             if (res && res.status) btn.style.display = 'none';
                             else btn.disabled = false;
                         });
@@ -985,7 +1001,7 @@
                     summary += ' ' + deleteErrors.length + ' could not be deleted -- see below.';
                 }
                 symlinkAutoDeleteStatus.textContent = summary;
-                symlinkAutoDeleteStatus.style.color = deleteErrors.length ? '#ef4444' : '#10b981';
+                symlinkAutoDeleteStatus.style.color = deleteErrors.length ? theme.bad : theme.good;
             } else {
                 symlinkAutoDeleteStatus.textContent = '';
             }
@@ -1084,13 +1100,13 @@
 
                     if (data.task_status === 'success') {
                         stopPolling();
-                        setStatusBadge('SUCCESS', 'rgba(16,185,129,0.15)', '#10b981');
+                        setStatusBadge('SUCCESS', 'rgba(32,165,58,0.12)', theme.good);
                         cancelBtn.style.display = 'none';
                         closePanelBtn.style.display = '';
                         renderPostMigrate(data);
                     } else if (data.task_status === 'error') {
                         stopPolling();
-                        setStatusBadge('ERROR', 'rgba(239,68,68,0.15)', '#ef4444');
+                        setStatusBadge('ERROR', 'rgba(220,70,40,0.12)', theme.bad);
                         cancelBtn.style.display = 'none';
                         closePanelBtn.style.display = '';
                         if (data.error) appendLogs('Process Aborted: ' + data.error);
@@ -1121,7 +1137,7 @@
 
             if (!resolvedLocalDir) {
                 formStatus.textContent = 'Destination path is not resolved yet.';
-                formStatus.style.color = '#ed4014';
+                formStatus.style.color = theme.bad;
                 return;
             }
 
@@ -1129,7 +1145,7 @@
             var dbEnabled = dbToggle.checked;
             if (!filesEnabled && !dbEnabled) {
                 formStatus.textContent = 'Select at least one of Files or Database to migrate.';
-                formStatus.style.color = '#ed4014';
+                formStatus.style.color = theme.bad;
                 return;
             }
 
@@ -1137,7 +1153,7 @@
             var remoteDir = remoteDirInput.value.trim();
             if ((filesEnabled || envModeSelected) && !remoteDir) {
                 formStatus.textContent = 'Remote source path is required.';
-                formStatus.style.color = '#ed4014';
+                formStatus.style.color = theme.bad;
                 remoteDirInput.focus();
                 return;
             }
@@ -1145,7 +1161,7 @@
             var res = gatherSshArgs();
             if (res.error) {
                 formStatus.textContent = res.error;
-                formStatus.style.color = '#ed4014';
+                formStatus.style.color = theme.bad;
                 return;
             }
             var args = res.args;
@@ -1173,7 +1189,7 @@
                     var wpPath = dbWpConfigPath.value.trim();
                     if (!wpPath) {
                         formStatus.textContent = 'Remote wp-config.php path is required.';
-                        formStatus.style.color = '#ed4014';
+                        formStatus.style.color = theme.bad;
                         dbWpConfigPath.focus();
                         return;
                     }
@@ -1183,7 +1199,7 @@
                     var envPath = envSelect.value ? envSelect.value.trim() : '';
                     if (!envPath) {
                         formStatus.textContent = 'No .env file detected under the remote source path yet. Wait for the scan to finish, or choose another credentials source.';
-                        formStatus.style.color = '#ed4014';
+                        formStatus.style.color = theme.bad;
                         return;
                     }
                     args.db_env_path = envPath;
@@ -1193,7 +1209,7 @@
                     var manualUser = dbUser.value.trim();
                     if (!manualName || !manualUser) {
                         formStatus.textContent = 'Database name and username are required for manual mode.';
-                        formStatus.style.color = '#ed4014';
+                        formStatus.style.color = theme.bad;
                         return;
                     }
                     args.db_host = dbHost.value.trim() || '127.0.0.1';
@@ -1216,7 +1232,7 @@
                 if (!data || !data.status) {
                     refreshStartButtonState();
                     formStatus.textContent = (data && (data.message || data.msg)) || 'Failed to start migration.';
-                    formStatus.style.color = '#ed4014';
+                    formStatus.style.color = theme.bad;
                     return;
                 }
                 activeTaskId = data.data.task_id;
@@ -1226,7 +1242,7 @@
                 metricProgress.textContent = '0%';
                 metricSpeed.textContent = '--';
                 metricEta.textContent = '--:--:--';
-                setStatusBadge('RUNNING', 'rgba(245,158,11,0.15)', '#f59e0b');
+                setStatusBadge('RUNNING', 'rgba(245,158,11,0.13)', theme.warn);
                 consoleEl.innerHTML = '';
                 resetPostMigrateBox();
                 cancelBtn.style.display = '';
@@ -1241,7 +1257,7 @@
             requestPlugin('cancel_task', { task_id: activeTaskId }, function (data) {
                 if (data && data.status) {
                     stopPolling();
-                    setStatusBadge('CANCELLED', 'rgba(239,68,68,0.15)', '#ef4444');
+                    setStatusBadge('CANCELLED', 'rgba(220,70,40,0.12)', theme.bad);
                     cancelBtn.style.display = 'none';
                     closePanelBtn.style.display = '';
                 }
@@ -1277,13 +1293,13 @@
                     '</tr></thead><tbody>';
                 list.forEach(function (item) {
                     var started = new Date(item.started_at * 1000).toLocaleString();
-                    var statusColor = item.status === 'success' ? '#10b981' : (item.status === 'running' ? '#f59e0b' : '#ef4444');
+                    var statusColor = item.status === 'success' ? theme.good : (item.status === 'running' ? theme.warn : theme.bad);
                     html += '<tr style="border-top:1px solid ' + theme.borderColor + ';">' +
-                        '<td style="padding:6px 4px;font-family:Consolas,Monaco,monospace;">' + item.host + '</td>' +
+                        '<td style="padding:6px 4px;font-family:Menlo,Consolas,monospace;">' + item.host + '</td>' +
                         '<td style="padding:6px 4px;">' + item.remote_dir + '</td>' +
                         '<td style="padding:6px 4px;color:' + statusColor + ';font-weight:600;">' + item.status + '</td>' +
                         '<td style="padding:6px 4px;opacity:0.7;">' + started + '</td>' +
-                        '<td style="padding:6px 4px;"><button type="button" class="mig-view-log" data-task="' + item.task_id + '" ' +
+                        '<td style="padding:6px 4px;"><button type="button" class="mig-btn mig-view-log" data-task="' + item.task_id + '" ' +
                         'style="cursor:pointer;font-size:11px;padding:3px 8px;border-radius:4px;border:1px solid ' + theme.borderColor + ';background:transparent;color:' + theme.textColor + ';">Log</button></td>' +
                         '</tr>';
                 });
@@ -1296,8 +1312,8 @@
                         requestPlugin('get_task_status', { task_id: taskId }, function (logData) {
                             var logOv = openOverlay(theme, 'Log -- Task #' + taskId);
                             var logs = (logData && logData.logs) || 'No log records found for this task.';
-                            logOv.body.innerHTML = '<div style="background:rgba(0,0,0,0.75);color:#fca5a5;border-radius:6px;padding:10px;' +
-                                'height:320px;overflow-y:auto;font-family:Consolas,Monaco,monospace;font-size:11.5px;white-space:pre-wrap;">' +
+                            logOv.body.innerHTML = '<div style="background:rgba(128,128,128,0.08);border-radius:4px;padding:10px;' +
+                                'border:1px solid ' + theme.borderColor + ';height:320px;overflow-y:auto;font-family:Menlo,Consolas,monospace;font-size:11.5px;white-space:pre-wrap;">' +
                                 logs.replace(/</g, '&lt;') + '</div>';
                         });
                     });
