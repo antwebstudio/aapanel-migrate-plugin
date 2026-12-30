@@ -256,6 +256,104 @@ class DatabaseSettings(unittest.TestCase):
                 self.assertEqual(calls["_apply_changes"].call_args[0][-1], changes)
 
 
+class PhpExtensions(unittest.TestCase):
+    LIBS = {"libs": [{"name": "imagemagick", "check": "imagick.so", "versions": ["83", "84"], "task": "1"},
+                     {"name": "opcache", "check": "opcache.so", "versions": ["83"], "task": "1"},
+                     {"name": "redis", "check": "redis.so", "versions": ["74"], "task": "1"}]}
+
+    def setUp(self):
+        self.calls, self.busy, self.installed = [], [], {"core", "curl"}
+        self.enterContext(mock.patch.object(panel_api, "opened"))
+        self.enterContext(mock.patch.object(panel_api, "call", self.panel))
+        self.enterContext(mock.patch.object(panel_api, "run", self.panel))
+        self.enterContext(mock.patch.object(m, "_local_extensions", lambda version: set(self.installed)))
+        self.clock = 1000.0
+        self.enterContext(mock.patch.object(m.time, "time", lambda: self.clock))
+        self.enterContext(mock.patch.object(m.time, "sleep", self.sleep))
+        self.job, self.item = mock.Mock(saved=0), {}
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def panel(self, module, action, **params):
+        if action == "GetPHPConfig":
+            busy = self.busy.pop(0) if self.busy else "1"
+            if busy == "ready":
+                self.installed.add("imagick")
+            return {"libs": [dict(lib, task=busy) for lib in self.LIBS["libs"]]}
+        self.calls.append(params)
+        return {"status": True}
+
+    def test_names(self):
+        self.assertEqual(m._extensions(["Core", "", "[Zend Modules]", "Zend OPcache", "the ionCube PHP Loader", "readline"]),
+                         {"core", "opcache", "ioncube"})
+
+    def test_installs_and_waits(self):
+        self.busy = ["1", "-1", "-1", "ready"]
+        m._install_extensions(self.job, self.item, {"83": {"imagick"}})
+        self.assertEqual(self.calls, [{"name": "imagemagick", "version": "83", "type": "1"}])
+        self.job.note.assert_not_called()
+
+    def test_says_what_was_not_installed(self):
+        self.busy = ["1", "-1", "1"]
+        with self.assertRaisesRegex(panel_api.PanelError, r"^imagick \(PHP 8.3\): The installation failed"):
+            m._install_extensions(self.job, self.item, {"83": {"imagick", "redis"}})
+        self.assertIn("redis (PHP 8.3)", self.job.note.call_args[0][1])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_gives_up_when_nothing_happens(self):
+        with self.assertRaisesRegex(panel_api.PanelError, "failed"):
+            m._install_extensions(self.job, self.item, {"83": {"imagick"}})
+        self.assertGreater(self.clock, 1000 + m.EXTENSION_START)
+        self.busy = ["1"] + ["-1"] * 1000
+        with self.assertRaisesRegex(panel_api.PanelError, "too long"):
+            m._install_extensions(self.job, self.item, {"83": {"imagick"}})
+
+    def test_compares_with_the_php_that_the_website_gets(self):
+        def remote(config, command, script=None):
+            self.assertIn("(modules 74)", script)
+            return "74\t[PHP Modules]\n74\tCore\n74\tRedis\n74\tgd\n\t\n"
+        sites = [{"name": n, "php": p} for n, p in (("a", "74"), ("b", "74"), ("c", "00"), ("d", "81"))]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(core, "PHP_FOLDER", folder), \
+                mock.patch.object(m, "remote", remote), mock.patch.object(core, "read_local_sites", return_value=[{"name": "b"}]), \
+                mock.patch.object(core, "get_site_php_version", return_value="84"):
+            os.makedirs(folder + "/83/bin")
+            open(folder + "/83/bin/php", "w").close()
+            self.assertEqual(m._missing_extensions({}, sites), {
+                "a": ("83", ["gd", "redis"]), "b": ("84", ["gd", "redis"]), "d": ("83", None)})
+
+
+class WholeTask(unittest.TestCase):
+    def test_order_and_result(self):
+        steps = []
+        sites = [{"name": n, "php": "83"} for n in ("a.example", "b.example")]
+        missing = {"a.example": ("83", ["redis"]), "b.example": ("83", None)}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(
+                m, sign_in=mock.DEFAULT, discover=mock.Mock(return_value=("server", sites, [])),
+                _missing_extensions=mock.Mock(return_value=missing),
+                _install_extensions=lambda job, item, needed: steps.append((item["name"], needed)),
+                _migrate=lambda config, job, item, site, state, number: steps.append((item["name"], site["name"])),
+                _migrate_databases=lambda config, job, item, *rest: steps.append((item["name"], rest[1]))), \
+                mock.patch.object(core, "local_databases", return_value={}), \
+                mock.patch.object(core, "print_result") as result, mock.patch.object(m.Job, "__init__", self.job(folder)):
+            m.copy_websites({"host": "h", "sites": "a.example,b.example", "extensions": 1, "files": 1,
+                             "other_databases": '["x"]'})
+            with open(folder + "/status") as f:
+                status = json.load(f)
+        self.assertEqual(steps, [("PHP extensions", {"83": {"redis"}}), ("a.example", "a.example"),
+                                 ("b.example", "b.example"), ("Databases", ["x"])])
+        self.assertEqual([s["state"] for s in status["sites"]], ["done", "done", "warning", "done"])
+        self.assertEqual((status["status"], result.call_args[0][0]), ("success", True))
+
+    @staticmethod
+    def job(folder):
+        def start(self, config, names):
+            self.log_file, self.status_file = folder + "/log", folder + "/status"
+            self.sites = [{"name": n, "state": "waiting", "step": "", "notes": []} for n in names]
+            self.progress, self.speed, self.eta, self.saved = 0, "", "", 0
+        return start
+
+
 class PhpSymlink(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

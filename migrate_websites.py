@@ -133,6 +133,36 @@ look() {
 }
 '''
 
+# Lists the PHP extensions of the other server: modules <version such as 83, or nothing for the usual PHP>
+MODULES_SCRIPT = r'''
+try() {
+    command -v "$1" >/dev/null 2>&1 || return 1
+    found=$("$@" -m 2>/dev/null) || return 1
+    case $found in *'[PHP Modules]'*) ;; *) return 1 ;; esac
+    printf '%s\n' "$found" | while IFS= read -r name; do printf '%s\t%s\n' "$v" "$name"; done
+}
+modules() {
+    v=$1; d=${v%?}.${v#?}
+    [ -n "$v" ] || { try php; return 0; }
+    for scan in /etc/php/$d/fpm/conf.d /etc/php/$d/apache2/conf.d /etc/php/$d/cgi/conf.d; do
+        [ -d "$scan" ] && PHP_INI_SCAN_DIR=$scan && export PHP_INI_SCAN_DIR && try "php$d" && return 0
+        unset PHP_INI_SCAN_DIR
+    done
+    [ -f "/www/server/php/$v/etc/php.ini" ] && try "/www/server/php/$v/bin/php" -c "/www/server/php/$v/etc/php.ini" && return 0
+    for php in "/opt/cpanel/ea-php$v/root/usr/bin/php" "/usr/local/php$v/bin/php" "/opt/plesk/php/$d/bin/php" \
+        "/opt/alt/php$v/usr/bin/php" "/opt/remi/php$v/root/usr/bin/php" "/usr/local/lsws/lsphp$v/bin/php" "php$d" "php$v"; do
+        try "$php" && return 0
+    done
+    [ "$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;' 2>/dev/null)" = "$v" ] && try php
+    return 0
+}
+'''
+# Parts of the way PHP is started or of a hosting panel, not extensions that a website can use
+NOT_EXTENSIONS = ("cgi-fcgi", "litespeed", "apache2handler", "fpm-fcgi", "i360", "readline")
+EXTENSION_WAIT = 1800  # aaPanel compiles most extensions, one at a time
+EXTENSION_POLL = 5
+EXTENSION_START = 300  # Without a sign of the installation after this time, it is not going on
+
 # Shell code to sign in to MySQL as an administrator, as the usual servers allow it for root
 ADMIN_SIGN_INS = [
     "set --",  # ~/.my.cnf, or the root user of the system itself
@@ -577,16 +607,130 @@ def scan_websites(config):
         except RuntimeError as e:
             local_dbs = {}
             core.log_error("LOCAL_MYSQL", str(e))
+        extensions = _missing_extensions(config, sites)
     except (PanelError, ValueError) as e:
         core.print_result(False, str(e))
     core.print_result(True, "Success", {"kind": kind, "websites": [{
         "name": s["name"], "domains": s["domains"], "path": s["path"], "app": s["app"], "php": s["php"],
         "running": s.get("running", True), "ssl": s.get("ssl", False), "problem": s.get("problem", ""),
         "here": s["name"] in here, "other_db": s.get("other_db", ""),
-        "no_database": s["no_database"],
+        "no_database": s["no_database"], "php_here": extensions.get(s["name"], ("", []))[0],
+        "missing_extensions": extensions.get(s["name"], ("", []))[1],
         "databases": [{"name": d["name"], "here": bool(local_dbs.get(d["name"]))} for d in s["databases"]],
     } for s in sites], "databases": [{"name": d["name"], "site": d["site"], "here": bool(local_dbs.get(d["name"]))}
                                      for d in databases], "all_databases": any(d["is_admin"] for d in databases)})
+
+
+# -- PHP extensions --------------------------------------------------------------
+
+def _extension(name):
+    """One name for an extension, from the output of "php -m", a file name or the list of aaPanel."""
+    name = re.sub(r"\.so$", "", name.strip().lower().rsplit("/", 1)[-1])
+    return "ioncube" if "ioncube" in name else re.sub(r"^zend (?=opcache)", "", name)
+
+
+def _extensions(lines):
+    return {_extension(line) for line in lines if line.strip() and not line.startswith("[")} - set(NOT_EXTENSIONS)
+
+
+def _local_extensions(version):
+    folder = os.path.join(core.PHP_FOLDER, version)
+    try:
+        result = subprocess.run([folder + "/bin/php", "-c", folder + "/etc/php.ini", "-m"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # Before the first heading there can be warnings about extensions that do not load.
+    return _extensions(result.stdout.partition("[PHP Modules]")[2].splitlines()) or None
+
+
+def _missing_extensions(config, sites):
+    """{website: (PHP version here, extensions that only the other server has)}. None when that cannot be found out."""
+    sites = [s for s in sites if not s.get("problem") and s["php"] != "00"]
+    versions = sorted({s["php"] for s in sites})
+    there = {v: [] for v in versions}
+    if versions:
+        script = MODULES_SCRIPT + "".join("(modules %s)\n" % shlex.quote(v) for v in versions) + "true\n"
+        for line in _run_shell(config, script).splitlines():
+            version, tab, name = line.partition("\t")
+            if tab and version in there:
+                there[version].append(name)
+    installed = [v for v in (os.listdir(core.PHP_FOLDER) if os.path.isdir(core.PHP_FOLDER) else [])
+                 if v.isdigit() and os.path.exists(os.path.join(core.PHP_FOLDER, v, "bin/php"))]
+    local_sites = {s["name"] for s in core.read_local_sites()}
+    here, result = {}, {}
+    for site in sites:
+        version = core.get_site_php_version(site["name"]) if site["name"] in local_sites else None
+        version = version or _pick_php(site["php"], installed)
+        if version == "00":
+            continue
+        if version not in here:
+            here[version] = _local_extensions(version)
+        known = there[site["php"]] and here[version] is not None
+        result[site["name"]] = (version, sorted(_extensions(there[site["php"]]) - here[version]) if known else None)
+    return result
+
+
+def _installers(version):
+    """What aaPanel can install for a PHP version: {extension: (name in aaPanel, still busy with it)}"""
+    with panel_api.opened():
+        reply = panel_api.call("ajax", "GetPHPConfig", version=version)
+    found = {}
+    for lib in (reply.get("libs") if isinstance(reply, dict) else None) or []:
+        if version in re.findall(r"\d+", str(lib.get("versions") or version)):
+            for name in (lib.get("name"), lib.get("check")):
+                if name:
+                    # task: -1 is running, 0 is waiting, 1 is nothing to do
+                    found[_extension(str(name))] = (str(lib.get("name")), str(lib.get("task", "")) in ("-1", "0"))
+    if not found:
+        raise PanelError("aaPanel did not give its list of PHP extensions.")
+    return found
+
+
+def _install_extensions(job, item, needed):
+    """needed: {PHP version here: extensions}"""
+    todo = [(version, name) for version in sorted(needed) for name in sorted(needed[version])]
+    failed, unavailable = [], []
+    for number, (version, name) in enumerate(todo):
+        label = "%s (PHP %s)" % (name, _php_name(version))
+        try:
+            installer = _installers(version).get(name)
+            if not installer:
+                unavailable.append(label)
+                continue
+            step = "Installing %s, %d of %d" % (label, number + 1, len(todo))
+            job.step(item, step)
+            if not installer[1]:
+                with panel_api.opened():
+                    panel_api.run("files", "InstallSoft", name=installer[0], version=version, type="1")
+            _wait_for_extension(job, item, version, name, step)
+            job.log("%s is installed." % label)
+        except PanelError as e:
+            job.log("Error: %s: %s" % (label, e))
+            failed.append("%s: %s" % (label, e))
+    if unavailable:
+        job.note(item, "aaPanel cannot install these, so check if a website needs them: %s." % ", ".join(unavailable))
+    if failed:
+        raise PanelError(" ".join(failed))
+
+
+def _wait_for_extension(job, item, version, name, step):
+    start = checked = time.time()
+    seen = False
+    while name not in (_local_extensions(version) or ()):
+        now = time.time()
+        if now - start > EXTENSION_WAIT:
+            raise PanelError("The installation takes too long. See the task list in aaPanel.")
+        if now - checked >= 4 * EXTENSION_POLL:
+            checked = now
+            busy = _installers(version).get(name, ("", False))[1]
+            if not busy and (seen or now - start > EXTENSION_START) and name not in (_local_extensions(version) or ()):
+                raise PanelError("The installation failed. See the task list in aaPanel.")
+            seen = seen or busy
+        if now - job.saved > 30:
+            item["step"] = "%s, %d min" % (step, (now - start) // 60)
+            job.save()
+        time.sleep(EXTENSION_POLL)
 
 
 # -- migrating ------------------------------------------------------------------
@@ -640,6 +784,15 @@ def copy_websites(config):
         found = {s["name"]: s for s in found}
         state = {"kind": kind, "copied": {}, "tried": set(),
                  "before": core.local_databases() if _on(config, "databases") or others else {}}
+        needed = {}
+        if _on(config, "extensions"):
+            for name, (version, missing) in _missing_extensions(config, [found[n] for n in names if n in found]).items():
+                if missing is None:
+                    job.note(next(i for i in job.sites if i["name"] == name),
+                             "The PHP extensions could not be compared with those of the other server.")
+                needed.setdefault(version, set()).update(missing or [])
+            job.log("Missing PHP extensions: %s" % (", ".join(
+                "%s (PHP %s)" % (n, _php_name(v)) for v in sorted(needed) for n in sorted(needed[v])) or "none"))
     except (PanelError, RuntimeError, ValueError) as e:
         job.log("Error: %s" % e)
         for item in job.sites:
@@ -647,12 +800,18 @@ def copy_websites(config):
         job.save("error", str(e))
         core.print_result(False, str(e))
 
+    # The extensions come first, because the commands of Laravel need them too.
+    if any(needed.values()):
+        job.sites.insert(0, {"name": "PHP extensions", "state": "waiting", "step": "", "notes": []})
+    first = len(job.sites) - len(names) - bool(others)
     for number, item in enumerate(job.sites):
         job.log("\n========== %s ==========" % item["name"])
         item["state"] = "running"
         job.progress = int(100.0 * number / len(job.sites))
         try:
-            if number == len(names):
+            if number < first:
+                _install_extensions(job, item, needed)
+            elif number == first + len(names):
                 _migrate_databases(config, job, item, databases, others, state)
             else:
                 site = found.get(item["name"])
@@ -674,11 +833,13 @@ def copy_websites(config):
         item["step"] = ""
         job.save()
 
-    failed = sum(1 for item in job.sites[:len(names)] if item["state"] == "failed")
+    failed = sum(1 for item in job.sites[first:first + len(names)] if item["state"] == "failed")
     job.progress, job.speed, job.eta = 100, "", ""
     message = "%d of %d websites could not be migrated." % (failed, len(names)) if failed else ""
     if others and job.sites[-1]["state"] == "failed":
         message = (message + " Some databases could not be copied.").strip()
+    if first and job.sites[0]["state"] == "failed":
+        message = (message + " Some PHP extensions could not be installed.").strip()
     job.log("\n" + (message or "Finished."))
     job.save("error" if message else "success", message)
     core.print_result(not message, message or "Finished.")
@@ -795,8 +956,12 @@ def _check_space(config, site):
                          % (int(needed.group(1)) / 1024.0 ** 2, free / 1024.0 ** 3))
 
 
-def _choose_php(wanted, app):
-    installed = [str(v.get("version")) for v in panel_api.call("site", "GetPHPVersion") or [] if isinstance(v, dict)]
+def _choose_php(wanted):
+    return _pick_php(wanted, [str(v.get("version")) for v in panel_api.call("site", "GetPHPVersion") or []
+                              if isinstance(v, dict)])
+
+
+def _pick_php(wanted, installed):
     versions = sorted((v for v in installed if v.isdigit() and v != "00"), key=int)
     if wanted == "00" or not versions or wanted in versions:
         return wanted if wanted in versions else "00"
@@ -810,7 +975,7 @@ def _php_name(version):
 
 def _create(job, item, site, path, kind):
     with panel_api.opened():
-        php = _choose_php(site["php"], site["app"])
+        php = _choose_php(site["php"])
         if site["php"] not in ("", "00", php):
             job.note(item, "PHP %s is not installed here, so the website uses %s." % (
                 _php_name(site["php"]), "PHP " + _php_name(php) if php != "00" else "no PHP"))

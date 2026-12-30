@@ -8,6 +8,9 @@ A website is copied with its whole app, not only the public folder, also when th
 The plugin also turns on the PHP function `symlink()`, for the PHP version of the website only, because apps such as Laravel
 need it. The other disabled functions stay disabled.
 
+PHP extensions that a website had on the other server and that are missing here are installed first, through aaPanel's own
+installers. The result names the ones that aaPanel cannot install.
+
 Turn on **All MySQL databases on that server** to copy the other databases too. Sign in as root to see all of them.
 
 ## Install

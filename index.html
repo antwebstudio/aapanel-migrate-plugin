@@ -223,6 +223,11 @@
                             <span>Website files and settings</span>
                         </div>
                         <div class="ssh-toggle-container">
+                            <label class="ssh-switch"><input type="checkbox" id="web-extensions" checked onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
+                            <span>PHP extensions that are missing on this server</span>
+                        </div>
+                        <div class="ssh-hint" id="web-extensions-hint" style="display: none; margin: 0 0 8px 42px; overflow-wrap: anywhere;"></div>
+                        <div class="ssh-toggle-container">
                             <label class="ssh-switch"><input type="checkbox" id="web-databases" checked onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
                             <span>MySQL databases of the selected websites</span>
                         </div>
@@ -893,6 +898,17 @@
             return this.ticked_databases().filter(function(db) { return !included['_' + db.name]; });
         },
 
+        // "imagick, redis (PHP 8.3)", for the selected websites
+        missing_extensions: function() {
+            var versions = {};
+            $.each(this.selected_websites(), function(i, site) {
+                $.each(site.missing_extensions || [], function(j, name) { (versions[site.php_here] = versions[site.php_here] || {})[name] = 1; });
+            });
+            return $.map(Object.keys(versions).sort(), function(php) {
+                return Object.keys(versions[php]).sort().join(', ') + ' (PHP ' + php.charAt(0) + '.' + php.slice(1) + ')';
+            }).join('; ');
+        },
+
         update_websites: function() {
             var found = this.websites.length || this.databases.length;
             var count = this.websites.length ? this.selected_websites().length : 0;
@@ -901,6 +917,11 @@
             $('#web-all-databases').prop('disabled', !this.databases.length);
             $('#web-other-databases').toggle($('#web-all-databases').is(':checked'));
             $('#web-replace-databases').prop('disabled', !$('#web-databases').is(':checked') && !$('#web-all-databases').is(':checked'));
+            var missing = this.missing_extensions();
+            var unknown = this.websites.length && this.selected_websites().some(function(site) { return site.php_here && !site.missing_extensions; });
+            $('#web-extensions-hint').toggle(count > 0 && $('#web-extensions').is(':checked')).text(
+                (missing ? 'Missing: ' + missing + '. aaPanel installs them first, which can take several minutes.' : unknown ? '' : 'None are missing for the selected websites.') +
+                (unknown ? ' The extensions of some websites could not be compared.' : ''));
             var parts = [];
             if (count) parts.push(count + (count === 1 ? ' website' : ' websites'));
             if (others) parts.push(others + (others === 1 ? ' database' : ' databases'));
@@ -920,12 +941,15 @@
                 databases: $('#web-databases').is(':checked') ? 1 : 0,
                 replace_databases: $('#web-replace-databases').is(':checked') ? 1 : 0,
                 other_databases: JSON.stringify($.map(this.ticked_databases(), function(db) { return db.name; })),
+                extensions: $('#web-extensions').is(':checked') ? 1 : 0,
                 exclude_folders: $('#web-exclude').val().trim()
             });
             var existing = args.files ? $.map(sites, function(site) { return site.here ? site.name : null; }) : [];
             var replaced = args.replace_databases ? $.map((args.databases ? $.map(sites, function(site) { return site.databases; }) : []).concat(others),
                 function(db) { return db.here ? db.name : null; }) : [];
             var message = $('#web-start-btn').text() + ' to this server?';
+            var missing = args.extensions ? this.missing_extensions() : '';
+            if (missing) message += '<br><br>These PHP extensions are installed first: <b>' + escape_html(missing) + '</b>';
             if (existing.length) message += '<br><br>These websites already exist here. Their files are overwritten: <b>' + escape_html(existing.join(', ')) + '</b>';
             if (replaced.length) message += '<br><br>The data in these databases on this server is replaced: <b>' + escape_html(replaced.join(', ')) + '</b>';
 
