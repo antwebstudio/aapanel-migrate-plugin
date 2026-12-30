@@ -658,6 +658,7 @@
                 </div>
 
                 <div style="display: flex; gap: 12px; justify-content: flex-end; flex-shrink: 0;">
+                    <span class="ssh-hint" id="task-hint" style="display: none; margin-right: auto; align-self: center;">You can close this window. The migration continues.</span>
                     <button class="ssh-btn ssh-btn-danger" id="cancel-task-btn" onclick="plugin_view.cancel_current_task()">
                         Abort Sync
                     </button>
@@ -943,7 +944,7 @@
         show_websites_task: function(task_id) {
             this.active_task_id = task_id;
             this.active_local_dir = null;
-            $('#transfer-panel').css('display', 'flex').hide().fadeIn(300);
+            this.show_transfer_panel();
             $('#task-progress-bar').css('width', '0%');
             $('#metric-progress').text('0%');
             $('#metric-speed').text('--');
@@ -955,6 +956,7 @@
             $('#close-panel-btn').hide();
             this.reset_post_migrate_box();
             $('#task-title').text('Migrating websites');
+            $('#task-hint').show();
             this.start_status_polling();
         },
 
@@ -1303,7 +1305,7 @@
                     self.active_task_id = task_info.task_id;
                     self.active_local_dir = null;
 
-                    $('#transfer-panel').css('display', 'flex').hide().fadeIn(300);
+                    self.show_transfer_panel();
 
                     $('#task-progress-bar').css('width', '0%');
                     $('#metric-progress').text('0%');
@@ -1560,7 +1562,7 @@
                     self.active_task_id = task_info.task_id;
                     self.active_local_dir = args.local_dir;
 
-                    $('#transfer-panel').css('display', 'flex').hide().fadeIn(300);
+                    self.show_transfer_panel();
 
                     $('#task-progress-bar').css('width', '0%');
                     $('#metric-progress').text('0%');
@@ -1638,7 +1640,7 @@
                         clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Completed').css('color', 'var(--accent-success)');
                         $('#task-status-badge').attr('class', 'status-badge success').html('SUCCESS');
-                        $('#cancel-task-btn').hide();
+                        $('#cancel-task-btn, #task-hint').hide();
                         $('#close-panel-btn').show();
                         if (sites) {
                             $('#task-title').text('Websites migrated');
@@ -1651,7 +1653,7 @@
                         clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Failed').css('color', 'var(--accent-danger)');
                         $('#task-status-badge').attr('class', 'status-badge error').html('ERROR');
-                        $('#cancel-task-btn').hide();
+                        $('#cancel-task-btn, #task-hint').hide();
                         $('#close-panel-btn').show();
                         
                         if (sites) {
@@ -1677,7 +1679,7 @@
         reset_post_migrate_box: function() {
             this.finished_task_id = null;
             $('#task-title').text('Sync Process Telemetry');
-            $('#site-progress, #site-progress-done').hide();
+            $('#site-progress, #site-progress-done, #task-hint').hide();
             $('#site-progress-list').html('');
             $('#metric-status').css('font-size', '');
             $('#post-migrate-box').hide();
@@ -1873,7 +1875,7 @@
                         if (!$('#site-progress').is(':visible')) clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Cancelled').css('color', 'var(--accent-danger)');
                         $('#task-status-badge').attr('class', 'status-badge error').html('CANCELLED');
-                        $('#cancel-task-btn').hide();
+                        $('#cancel-task-btn, #task-hint').hide();
                         $('#close-panel-btn').show();
                     } else {
                         layer.msg('Failed to terminate process: ' + (rdata.message || rdata.msg || 'Unknown error'), { icon: 2 });
@@ -1882,7 +1884,14 @@
             });
         },
 
+        // The panel covers every tab, so the tabs are hidden until it is closed
+        show_transfer_panel: function() {
+            $('.ssh-sidebar').hide();
+            $('#transfer-panel').css('display', 'flex').hide().fadeIn(300);
+        },
+
         close_transfer_panel: function() {
+            $('.ssh-sidebar').show();
             $('#transfer-panel').fadeOut(250, function() {
                 $('.overview-scrollable-fields').show();
                 $('#start-copy-btn').parent().show();
