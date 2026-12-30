@@ -2,10 +2,13 @@
 # -*- coding: utf-8 -*-
 import sys
 import os
+import hashlib
 import json
 import subprocess
 import time
 import re
+import secrets
+import shlex
 import socket
 import traceback
 
@@ -109,7 +112,7 @@ def get_hosts():
 
     print_result(True, "Success", hosts)
 
-def get_sites():
+def read_local_sites():
     db_paths = [
         "/www/server/panel/data/default.db",
         "/www/server/panel/data/db/panel.db",
@@ -148,7 +151,10 @@ def get_sites():
             except Exception as e:
                 log_error("SITES_READ_ERROR", f"Exception while reading websites from {path}: {str(e)}")
 
-    print_result(True, "Success", sites)
+    return sites
+
+def get_sites():
+    print_result(True, "Success", read_local_sites())
 
 def test_ssh(config):
     node_id = config.get("node_id")
@@ -387,131 +393,104 @@ def get_local_mysql_root():
     # 3. Development / Laragon fallback (empty on Windows Laragon usually)
     return ""
 
-def run_remote_ssh_command(config, command):
-    host = config.get("host")
-    port = int(config.get("port", 22))
-    username = config.get("username", "root")
-    auth_type = config.get("auth_type", "password")
-    password = config.get("password", "")
+def connect_ssh(config):
+    # Raises when the server cannot be reached or refuses the sign-in.
+    ssh = paramiko.SSHClient()
+    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    options = {"port": int(config.get("port") or 22), "username": config.get("username") or "root", "timeout": 10}
     key_content = config.get("key", "")
+    if config.get("auth_type", "password") == "key" and key_content:
+        from io import StringIO
+        try:
+            options["pkey"] = paramiko.RSAKey.from_private_key(StringIO(key_content))
+        except Exception:
+            options["pkey"] = paramiko.Ed25519Key.from_private_key(StringIO(key_content))
+    else:
+        options["password"] = config.get("password", "")
+    ssh.connect(config.get("host"), **options)
+    return ssh
 
+def run_remote_ssh_command(config, command, output_path=None):
+    # Returns (ok, output, error). With output_path the output goes to that
+    # file instead, so that a large database never has to fit in memory.
     if HAS_PARAMIKO:
         try:
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            if auth_type == "key" and key_content:
-                from io import StringIO
-                key_file = StringIO(key_content)
-                try:
-                    pkey = paramiko.RSAKey.from_private_key(key_file)
-                except Exception:
-                    key_file.seek(0)
-                    pkey = paramiko.Ed25519Key.from_private_key(key_file)
-                ssh.connect(host, port=port, username=username, pkey=pkey, timeout=10)
-            else:
-                ssh.connect(host, port=port, username=username, password=password, timeout=10)
-            
-            stdin, stdout, stderr = ssh.exec_command(command)
-            out_val = stdout.read().decode('utf-8', 'ignore')
-            err_val = stderr.read().decode('utf-8', 'ignore')
-            exit_status = stdout.channel.recv_exit_status()
-            ssh.close()
-            return exit_status == 0, out_val, err_val
+            ssh = connect_ssh(config)
+            try:
+                stdin, stdout, stderr = ssh.exec_command(command)
+                # The error output is read at the same time: a full buffer
+                # there would otherwise stop the command halfway.
+                import threading
+                errors = []
+                reader = threading.Thread(target=lambda: errors.append(stderr.read()))
+                reader.daemon = True
+                reader.start()
+                out_val = ""
+                if output_path:
+                    with open_private(output_path) as f:
+                        while True:
+                            chunk = stdout.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                else:
+                    out_val = stdout.read().decode('utf-8', 'ignore')
+                exit_status = stdout.channel.recv_exit_status()
+                reader.join(10)
+                return exit_status == 0, out_val, b"".join(errors).decode('utf-8', 'ignore')
+            finally:
+                ssh.close()
         except Exception as e:
             return False, "", str(e)
-    else:
-        # Fallback to shell SSH
-        tmp_base = "C:/Windows/Temp" if sys.platform.startswith('win') else "/tmp"
-        if not os.path.exists(tmp_base):
-            tmp_base = "."
-        
-        key_path = None
-        if auth_type == "key" and key_content:
-            key_path = os.path.join(tmp_base, f"cmd_key_{int(time.time())}")
-            with open(key_path, "w") as f:
-                f.write(key_content)
-            os.chmod(key_path, 0o600)
-            ssh_cmd = f"ssh -i {key_path} -p {port} -o StrictHostKeyChecking=no {username}@{host} '{command}'"
-        else:
-            ssh_cmd = f"ssh -p {port} -o StrictHostKeyChecking=no {username}@{host} '{command}'"
-            use_sshpass = subprocess.call("which sshpass", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) == 0
-            if use_sshpass:
-                ssh_cmd = f"sshpass -p '{password}' " + ssh_cmd
-        
-        try:
-            p = subprocess.Popen(ssh_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            out, err = p.communicate()
-            if key_path and os.path.exists(key_path):
-                os.remove(key_path)
-            return p.returncode == 0, out.decode('utf-8', 'ignore'), err.decode('utf-8', 'ignore')
-        except Exception as e:
-            if key_path and os.path.exists(key_path):
-                os.remove(key_path)
-            return False, "", str(e)
 
-def download_remote_file(config, remote_file, local_file):
-    host = config.get("host")
-    port = int(config.get("port", 22))
-    username = config.get("username", "root")
-    auth_type = config.get("auth_type", "password")
-    password = config.get("password", "")
-    key_content = config.get("key", "")
+    # Fallback to the ssh program
+    key_path = None
+    try:
+        ssh_cmd, env, key_path = ssh_program(config)
+        ssh_cmd = ssh_cmd + [f"{config.get('username') or 'root'}@{config.get('host')}", command]
+        if output_path:
+            with open_private(output_path) as f:
+                p = subprocess.run(ssh_cmd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.PIPE)
+            return p.returncode == 0, "", p.stderr.decode('utf-8', 'ignore')
+        p = subprocess.run(ssh_cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return p.returncode == 0, p.stdout.decode('utf-8', 'ignore'), p.stderr.decode('utf-8', 'ignore')
+    except Exception as e:
+        return False, "", str(e)
+    finally:
+        if key_path and os.path.exists(key_path):
+            os.remove(key_path)
 
-    if HAS_PARAMIKO:
-        try:
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            if auth_type == "key" and key_content:
-                from io import StringIO
-                key_file = StringIO(key_content)
-                try:
-                    pkey = paramiko.RSAKey.from_private_key(key_file)
-                except Exception:
-                    key_file.seek(0)
-                    pkey = paramiko.Ed25519Key.from_private_key(key_file)
-                ssh.connect(host, port=port, username=username, pkey=pkey, timeout=10)
-            else:
-                ssh.connect(host, port=port, username=username, password=password, timeout=10)
-            
-            sftp = ssh.open_sftp()
-            sftp.get(remote_file, local_file)
-            sftp.close()
-            ssh.close()
-            return True, ""
-        except Exception as e:
-            return False, str(e)
-    else:
-        # Fallback to scp
-        tmp_base = "C:/Windows/Temp" if sys.platform.startswith('win') else "/tmp"
-        if not os.path.exists(tmp_base):
-            tmp_base = "."
-        
-        key_path = None
-        if auth_type == "key" and key_content:
-            key_path = os.path.join(tmp_base, f"scp_key_{int(time.time())}")
-            with open(key_path, "w") as f:
-                f.write(key_content)
-            os.chmod(key_path, 0o600)
-            scp_cmd = f"scp -i {key_path} -P {port} -o StrictHostKeyChecking=no {username}@{host}:{remote_file} {local_file}"
-        else:
-            scp_cmd = f"scp -P {port} -o StrictHostKeyChecking=no {username}@{host}:{remote_file} {local_file}"
-            use_sshpass = subprocess.call("which sshpass", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) == 0
-            if use_sshpass:
-                scp_cmd = f"sshpass -p '{password}' " + scp_cmd
-        
-        try:
-            p = subprocess.Popen(scp_cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            out, err = p.communicate()
-            if key_path and os.path.exists(key_path):
-                os.remove(key_path)
-            if p.returncode == 0:
-                return True, ""
-            else:
-                return False, err.decode('utf-8', 'ignore')
-        except Exception as e:
-            if key_path and os.path.exists(key_path):
-                os.remove(key_path)
-            return False, str(e)
+def open_private(path):
+    # Only root may read it: these files hold passwords, keys and databases.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    return os.fdopen(fd, "wb")
+
+def ssh_program(config):
+    # The ssh command without the host, its environment, and the key file to
+    # delete afterwards. The password goes through the environment, because
+    # every user of this server can see the arguments of a command.
+    env = dict(os.environ)
+    key_path = None
+    command = []
+    if config.get("auth_type", "password") == "key" and config.get("key"):
+        key_path = os.path.join("/tmp", f"copy_key_{config.get('task_id') or 'x'}_{secrets.token_hex(8)}")
+        with open_private(key_path) as f:
+            f.write((config["key"].strip() + "\n").encode())
+    elif has_sshpass():
+        env["SSHPASS"] = config.get("password", "")
+        command = ["sshpass", "-e"]
+    command += ["ssh"] + (["-i", key_path] if key_path else [])
+    command += ["-p", str(int(config.get("port") or 22)), "-o", "StrictHostKeyChecking=no"]
+    return command, env, key_path
+
+def has_sshpass(install=False):
+    def found():
+        return subprocess.call("which sshpass", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) == 0
+    if not found() and install:
+        subprocess.call("yum install -y sshpass || apt-get install -y sshpass", shell=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return found()
 
 def run_local_mysql_query(queries, root_password):
     if root_password:
@@ -531,16 +510,202 @@ def import_local_sql_dump(db_name, root_password, dump_path):
         cmd = ["mysql", "-uroot", f"-p{root_password}", db_name]
     else:
         cmd = ["mysql", "-uroot", db_name]
-    
-    try:
-        with open(dump_path, "rb") as f:
+
+    def run():
+        with open(dump_path, "rb", buffering=0) as f:
+            # New MariaDB versions start a dump with a line that other
+            # versions, and MySQL, refuse.
+            first = f.read(200).split(b"\n", 1)[0]
+            f.seek(len(first) + 1 if b"enable the sandbox mode" in first else 0)
             p = subprocess.Popen(cmd, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             out, err = p.communicate()
             return p.returncode == 0, out, err
+
+    try:
+        ok, out, err = run()
+        if not ok and b"Unknown collation" in err and b"utf8mb4_0900_ai_ci" in err:
+            # The default of MySQL 8, which MariaDB and MySQL 5.7 do not have.
+            subprocess.check_call(["sed", "-i", "s/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g", dump_path])
+            ok, out, err = run()
+        return ok, out, err
     except Exception as e:
         return False, b"", str(e).encode('utf-8')
 
-def register_database_in_aapanel(db_name, db_user, db_password):
+def sql_text(value):
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+def sql_name(value):
+    return "`" + str(value).replace("`", "``") + "`"
+
+def mysql_error(err):
+    # Without the statement, which can have a password in it
+    lines = err.decode('utf-8', 'ignore').strip().splitlines()
+    return next((line for line in reversed(lines) if line.startswith("ERROR")), lines[-1] if lines else "unknown error")
+
+def query_rows(query):
+    ok, out, err = run_local_mysql_query(query, get_local_mysql_root())
+    if not ok:
+        raise RuntimeError("MySQL on this server did not answer: " + mysql_error(err))
+    return out.decode('utf-8', 'ignore').splitlines()[1:]
+
+def local_databases():
+    # {name: whether it has tables}
+    rows = query_rows("SELECT s.schema_name, COUNT(t.table_name) FROM information_schema.schemata s "
+                      "LEFT JOIN information_schema.tables t ON t.table_schema = s.schema_name GROUP BY s.schema_name")
+    return {row.rsplit("\t", 1)[0]: row.rsplit("\t", 1)[1] != "0" for row in rows}
+
+# Accounts of MySQL itself. Giving one of them the password of the other
+# server would lock aaPanel, and every website that uses it, out of MySQL.
+RESERVED_DB_USERS = ("root", "mysql", "mariadb.sys", "mysql.sys", "mysql.session", "mysql.infoschema", "debian-sys-maint")
+
+LOCAL_USER_SUFFIX = "_local"
+
+def mysql_login_works(user, password):
+    for host in ("localhost", "127.0.0.1"):
+        p = subprocess.run(["mysql", "-h", host, "-u", user, "-e", "SELECT 1"], env=dict(os.environ, MYSQL_PWD=password),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if p.returncode == 0:
+            return True
+    return False
+
+def saved_db_password(db_user):
+    # The password that aaPanel shows for a database user, or ""
+    import sqlite3
+    try:
+        conn = sqlite3.connect("/www/server/panel/data/default.db")
+        try:
+            row = conn.execute("SELECT password FROM databases WHERE username = ?", (db_user,)).fetchone()
+        finally:
+            conn.close()
+        return row[0] or "" if row else ""
+    except sqlite3.Error:
+        return ""
+
+def local_db_account(db_name, db_user, db_password):
+    # The (user, password) for the copy of a database. It is the same as on
+    # the other server, unless that would change an account that is in use.
+    taken = db_user.lower() in RESERVED_DB_USERS
+    if not taken and query_rows(f"SELECT User FROM mysql.user WHERE User = {sql_text(db_user)}"):
+        taken = not mysql_login_works(db_user, db_password)
+    if not taken:
+        return db_user, db_password
+    # Always the same account for a database: another website here can use it
+    name = re.sub(r"\W", "_", db_name)[:20] + "_" + hashlib.md5(db_name.encode()).hexdigest()[:4] + LOCAL_USER_SUFFIX
+    password = saved_db_password(name)
+    if not password or not mysql_login_works(name, password):
+        password = secrets.token_urlsafe(18)
+    return name, password
+
+def copy_database(config, db, log, hosts=("localhost", "127.0.0.1"), site_id=0):
+    # Copies one database from the other server. db has host, port, name, user
+    # and password, and maybe socket. Returns the (user, password) that works
+    # here, and raises RuntimeError with the reason when it fails.
+    tag = secrets.token_hex(8)
+    dump_path = os.path.join("/tmp", f"db_migrate_{config.get('task_id') or 'x'}_{tag}.sql")
+    where = ["-S", db["socket"]] if db.get("socket") else ["-h", db["host"], "-P", str(db["port"])]
+    options = " ".join(shlex.quote(x) for x in where + ["-u", db["user"], "--single-transaction", "--quick",
+                                                         "--no-tablespaces", db["name"]])
+    command = (f"MYSQL_PWD={shlex.quote(db['password'])}; export MYSQL_PWD; "
+               "for d in mysqldump mariadb-dump /www/server/mysql/bin/mysqldump; do "
+               f'if command -v "$d" >/dev/null 2>&1; then exec "$d" {options}; fi; done; '
+               "echo 'mysqldump is not installed on the other server' >&2; exit 1")
+    try:
+        log(f"Reading database {db['name']} from the other server...")
+        ok, _, err = run_remote_ssh_command(config, command, output_path=dump_path)
+        if not ok:
+            raise RuntimeError(f"The database {db['name']} could not be read: {err.strip() or 'unknown error'}")
+        user, password = local_db_account(db["name"], db["user"], db["password"])
+        if user != db["user"]:
+            log(f"The MySQL user {db['user']} is already in use on this server, so the copy gets the user {user}.")
+        queries = f"CREATE DATABASE IF NOT EXISTS {sql_name(db['name'])} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
+        for host in hosts:
+            account = f"{sql_text(user)}@{sql_text(host)}"
+            queries += (f"CREATE USER IF NOT EXISTS {account} IDENTIFIED BY {sql_text(password)};\n"
+                        f"ALTER USER {account} IDENTIFIED BY {sql_text(password)};\n"
+                        f"GRANT ALL PRIVILEGES ON {sql_name(db['name'])}.* TO {account};\n")
+        root_password = get_local_mysql_root()
+        ok, _, err = run_local_mysql_query(queries + "FLUSH PRIVILEGES;", root_password)
+        if not ok:
+            raise RuntimeError(f"The database {db['name']} could not be created: {mysql_error(err)}")
+        log(f"Importing database {db['name']}...")
+        ok, _, err = import_local_sql_dump(db["name"], root_password, dump_path)
+        if not ok:
+            raise RuntimeError(f"The database {db['name']} could not be imported: {mysql_error(err)}")
+        register_database_in_aapanel(db["name"], user, password, site_id)
+        log(f"Database {db['name']} is ready.")
+        return user, password
+    finally:
+        if os.path.exists(dump_path):
+            os.remove(dump_path)
+
+ENV_KEYS = {
+    "host": ("DB_HOST",), "port": ("DB_PORT",),
+    "name": ("DB_DATABASE", "DB_NAME", "MYSQL_DATABASE"),
+    "user": ("DB_USERNAME", "DB_USER", "MYSQL_USER"),
+    "password": ("DB_PASSWORD", "DB_PASS", "MYSQL_PASSWORD"),
+}
+WP_KEYS = {"host": "DB_HOST", "name": "DB_NAME", "user": "DB_USER", "password": "DB_PASSWORD"}
+
+def parse_env(text):
+    values = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[7:].lstrip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, val = line.split('=', 1)
+        val = val.strip()
+        quoted = re.match(r"""(["'])(.*?)(?<!\\)\1""", val)
+        if quoted:
+            val = quoted.group(2)
+            if quoted.group(1) == '"':
+                val = re.sub(r'\\(["\\$])', r'\1', val)
+        else:
+            val = re.split(r"\s+#", val, maxsplit=1)[0]
+        values[key.strip()] = val
+    return values
+
+def _split_db_host(raw, port):
+    # "localhost:3307" and "localhost:/tmp/mysql.sock" are both valid
+    host, _, extra = raw.partition(":") if raw.count(":") == 1 else (raw, "", "")
+    return {"host": host or "localhost", "port": extra if extra.isdigit() else str(port or "3306"),
+            "socket": extra if extra.startswith("/") else ""}
+
+def db_from_env(text):
+    values = parse_env(text)
+    def first(field):
+        return next((values[k] for k in ENV_KEYS[field] if values.get(k)), "")
+    db = _split_db_host(first("host") or "127.0.0.1", first("port"))
+    db.update(name=first("name"), user=first("user"), password=first("password"),
+              driver=values.get("DB_CONNECTION") or "mysql")
+    return db
+
+def db_from_wp_config(text):
+    db = _split_db_host(extract_wp_define(text, "DB_HOST") or "localhost", "3306")
+    db.update(name=extract_wp_define(text, "DB_NAME"), user=extract_wp_define(text, "DB_USER"),
+              password=extract_wp_define(text, "DB_PASSWORD"), driver="mysql")
+    return db
+
+def change_db_settings(path, kind, changes):
+    # Changes host, port, user or password in the copied .env or wp-config.php
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+        text = f.read()
+    for field, value in changes.items():
+        if kind == "env":
+            quoted = '"' + re.sub(r'(["\\$])', r'\\\1', value) + '"' if re.search(r"[^\w.-]", value) else value
+            pattern = r"(?m)^([ \t]*(?:export[ \t]+)?(?:%s)[ \t]*=)[^\r\n]*" % "|".join(ENV_KEYS[field])
+            text, count = re.subn(pattern, lambda m: m.group(1) + quoted, text)
+            if not count:
+                text = text.rstrip("\r\n") + "\n%s=%s\n" % (ENV_KEYS[field][0], quoted)
+        elif field in WP_KEYS:
+            quoted = "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+            pattern = r"(?s)(define\s*\(\s*['\"]%s['\"]\s*,\s*)(['\"]).*?\2(\s*\))" % WP_KEYS[field]
+            text = re.sub(pattern, lambda m: m.group(1) + quoted + m.group(3), text)
+    with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(text)
+
+def register_database_in_aapanel(db_name, db_user, db_password, site_id=0):
     db_paths = [
         "/www/server/panel/data/default.db",
         "/www/server/panel/data/db/panel.db",
@@ -556,12 +721,17 @@ def register_database_in_aapanel(db_name, db_user, db_password):
                 if cursor.fetchone():
                     cursor.execute("SELECT id FROM databases WHERE name = ?", (db_name,))
                     if not cursor.fetchone():
-                        addtime = time.strftime('%Y-%m-%d %H:%M:%S')
-                        cursor.execute(
-                            "INSERT INTO databases (name, username, password, accept, ps, addtime) VALUES (?, ?, ?, ?, ?, ?)",
-                            (db_name, db_user, db_password, '127.0.0.1', 'Migrated via SSH Plugin', addtime)
-                        )
-                        conn.commit()
+                        row = {"name": db_name, "username": db_user, "password": db_password, "accept": "127.0.0.1",
+                               "ps": "Migrated via SSH Plugin", "addtime": time.strftime('%Y-%m-%d %H:%M:%S')}
+                        cursor.execute("PRAGMA table_info(databases)")
+                        if site_id and "pid" in [c[1] for c in cursor.fetchall()]:
+                            row["pid"] = site_id
+                        cursor.execute("INSERT INTO databases ({0}) VALUES ({1})".format(
+                            ", ".join(row), ", ".join("?" * len(row))), list(row.values()))
+                    elif db_user.endswith(LOCAL_USER_SUFFIX):
+                        cursor.execute("UPDATE databases SET username = ?, password = ? WHERE name = ?",
+                                       (db_user, db_password, db_name))
+                    conn.commit()
                 conn.close()
                 return True
             except Exception as e:
@@ -569,8 +739,8 @@ def register_database_in_aapanel(db_name, db_user, db_password):
     return False
 
 def extract_wp_define(content, name):
-    m = re.search(r"define\s*\(\s*['\"]" + re.escape(name) + r"['\"]\s*,\s*['\"](.*?)['\"]\s*\)", content, re.DOTALL)
-    return m.group(1) if m else ""
+    m = re.search(r"define\s*\(\s*['\"]" + re.escape(name) + r"['\"]\s*,\s*(['\"])(.*?)\1\s*\)", content, re.DOTALL)
+    return re.sub(r"\\(['\"\\])", r"\1", m.group(2)) if m else ""
 
 def chown_migrated_folder(local_dir):
     # aaPanel's nginx/php-fpm workers run as www:www; files pulled in via
@@ -587,11 +757,12 @@ def chown_migrated_folder(local_dir):
     # it and the call hangs forever -- silently stalling the whole task
     # (including ever reporting the Laravel artisan results that already
     # ran before this step). run()/communicate() drain both pipes as the
-    # process runs, and the timeout guarantees this can't hang indefinitely
+    # process runs. -h changes a symlink itself, never the file it points to,
+    # which can be missing or outside the website. The timeout guarantees this can't hang indefinitely
     # even if something else unexpected goes wrong.
     try:
         proc = subprocess.run(
-            ["find", local_dir, "-name", ".user.ini", "-prune", "-o", "-exec", "chown", "www:www", "{}", "+"],
+            ["find", local_dir, "-name", ".user.ini", "-prune", "-o", "-exec", "chown", "-h", "www:www", "{}", "+"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=300
         )
         if proc.returncode == 0:
@@ -638,7 +809,8 @@ def get_site_name_by_path(local_dir):
 
 def get_site_php_version(site_name):
     # aaPanel vhost configs reference the FPM socket by PHP version, e.g.
-    # "fastcgi_pass unix:/tmp/php-cgi-74.sock" for nginx.
+    # "include enable-php-74.conf" for nginx and
+    # "proxy:unix:/tmp/php-cgi-74.sock" for Apache.
     vhost_paths = [
         "/www/server/panel/vhost/nginx/{0}.conf".format(site_name),
         "/www/server/panel/vhost/apache/{0}.conf".format(site_name),
@@ -648,7 +820,7 @@ def get_site_php_version(site_name):
             try:
                 with open(vp, "r") as f:
                     content = f.read()
-                m = re.search(r'php-?cgi-?(\d{2,3})', content)
+                m = re.search(r'(?:enable-php-|php-?cgi-?)(\d{2,3})', content)
                 if m:
                     return m.group(1)
             except Exception:
@@ -771,11 +943,6 @@ def migrate_database(config, log_file, update_status):
         lf.flush()
 
     db_source_mode = config.get("db_source_mode", "env")
-    db_host = "127.0.0.1"
-    db_port = "3306"
-    db_name = ""
-    db_user = ""
-    db_password = ""
 
     if db_source_mode == "env":
         db_env_path = config.get("db_env_path", "")
@@ -788,38 +955,20 @@ def migrate_database(config, log_file, update_status):
             lf.write(f"Reading remote .env file at: {db_env_path}\n")
             lf.flush()
         
-        status, out, err = run_remote_ssh_command(config, f"cat '{db_env_path}'")
+        status, out, err = run_remote_ssh_command(config, f"cat {shlex.quote(db_env_path)}")
         if not status:
             with open(log_file, "a") as lf:
                 lf.write(f"Error reading remote .env file: {err}\n")
             return False, f"Failed to read remote .env: {err}"
         
-        env_vars = {}
-        for line in out.splitlines():
-            line = line.strip()
-            if not line or line.startswith('#'):
-                continue
-            if '=' in line:
-                key, val = line.split('=', 1)
-                key = key.strip()
-                val = val.strip()
-                if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-                    val = val[1:-1]
-                env_vars[key] = val
-        
-        db_host = env_vars.get("DB_HOST", "127.0.0.1")
-        db_port = env_vars.get("DB_PORT", "3306")
-        db_name = env_vars.get("DB_DATABASE") or env_vars.get("DB_NAME") or env_vars.get("MYSQL_DATABASE")
-        db_user = env_vars.get("DB_USERNAME") or env_vars.get("DB_USER") or env_vars.get("MYSQL_USER")
-        db_password = env_vars.get("DB_PASSWORD") or env_vars.get("DB_PASS") or env_vars.get("MYSQL_PASSWORD") or ""
-
-        if not db_name or not db_user:
+        db = db_from_env(out)
+        if not db["name"] or not db["user"]:
             with open(log_file, "a") as lf:
-                lf.write(f"Error parsing .env file. Environment variables: {list(env_vars.keys())}\n")
+                lf.write(f"Error parsing .env file. Environment variables: {list(parse_env(out))}\n")
             return False, "Failed to parse database name or user from remote .env file."
-        
+
         with open(log_file, "a") as lf:
-            lf.write(f"Parsed credentials for database: {db_name}\n")
+            lf.write(f"Parsed credentials for database: {db['name']}\n")
             lf.flush()
     elif db_source_mode == "wp_config":
         db_wp_config_path = config.get("db_wp_config_path", "")
@@ -832,130 +981,143 @@ def migrate_database(config, log_file, update_status):
             lf.write(f"Reading remote wp-config.php file at: {db_wp_config_path}\n")
             lf.flush()
 
-        status, out, err = run_remote_ssh_command(config, f"cat '{db_wp_config_path}'")
+        status, out, err = run_remote_ssh_command(config, f"cat {shlex.quote(db_wp_config_path)}")
         if not status:
             with open(log_file, "a") as lf:
                 lf.write(f"Error reading remote wp-config.php file: {err}\n")
             return False, f"Failed to read remote wp-config.php: {err}"
 
-        db_name = extract_wp_define(out, "DB_NAME")
-        db_user = extract_wp_define(out, "DB_USER")
-        db_password = extract_wp_define(out, "DB_PASSWORD")
-        db_host_raw = extract_wp_define(out, "DB_HOST") or "localhost"
-        if ":" in db_host_raw:
-            host_part, port_part = db_host_raw.split(":", 1)
-            db_host = host_part
-            db_port = port_part if port_part.isdigit() else "3306"
-        else:
-            db_host = db_host_raw
-            db_port = "3306"
-
-        if not db_name or not db_user:
+        db = db_from_wp_config(out)
+        if not db["name"] or not db["user"]:
             with open(log_file, "a") as lf:
                 lf.write("Error parsing wp-config.php -- could not find DB_NAME/DB_USER constants. Is this a valid WordPress config file?\n")
             return False, "Could not find WordPress database constants (DB_NAME/DB_USER) in the remote wp-config.php."
 
         with open(log_file, "a") as lf:
-            lf.write(f"Parsed WordPress database credentials for database: {db_name}\n")
+            lf.write(f"Parsed WordPress database credentials for database: {db['name']}\n")
             lf.flush()
     else:
-        db_host = config.get("db_host", "127.0.0.1")
-        db_port = config.get("db_port", "3306")
-        db_name = config.get("db_name", "")
-        db_user = config.get("db_user", "")
-        db_password = config.get("db_password", "")
+        db = {"host": config.get("db_host") or "127.0.0.1", "port": config.get("db_port") or "3306",
+              "name": config.get("db_name", ""), "user": config.get("db_user", ""),
+              "password": config.get("db_password", "")}
 
-    with open(log_file, "a") as lf:
-        lf.write(f"Source Database Host: {db_host}:{db_port}\n")
-        lf.write(f"Source Database Name: {db_name}\n")
-        lf.write(f"Source Database User: {db_user}\n")
-        lf.write("Exporting remote database using mysqldump...\n")
-        lf.flush()
-
-    task_id = config.get("task_id", str(int(time.time())))
-    remote_sql_path = f"/tmp/db_migrate_{task_id}.sql"
-    
-    tmp_base = "C:/Windows/Temp" if sys.platform.startswith('win') else "/tmp"
-    if not os.path.exists(tmp_base):
-        tmp_base = "."
-    local_sql_path = os.path.join(tmp_base, f"db_migrate_{task_id}.sql")
-
-    db_password_escaped = db_password.replace("'", "'\\''")
-    dump_cmd = f"mysqldump -h '{db_host}' -P '{db_port}' -u '{db_user}' -p'{db_password_escaped}' '{db_name}' > '{remote_sql_path}'"
-    status, out, err = run_remote_ssh_command(config, dump_cmd)
-    if not status:
+    def log(text):
         with open(log_file, "a") as lf:
-            lf.write(f"Error running remote mysqldump: {err}\n")
-        return False, f"Remote mysqldump failed: {err}"
+            lf.write(text + "\n")
 
-    with open(log_file, "a") as lf:
-        lf.write("Remote database exported successfully. Downloading SQL file to local...\n")
-        lf.flush()
-
-    dl_status, dl_err = download_remote_file(config, remote_sql_path, local_sql_path)
-    if not dl_status:
-        with open(log_file, "a") as lf:
-            lf.write(f"Error downloading SQL file: {dl_err}\n")
-        run_remote_ssh_command(config, f"rm -f '{remote_sql_path}'")
-        return False, f"Failed to download SQL dump: {dl_err}"
-
-    with open(log_file, "a") as lf:
-        lf.write("SQL file downloaded successfully. Setting up local database and users...\n")
-        lf.flush()
-
-    root_pwd = get_local_mysql_root()
-    sql_queries = (
-        f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
-        f"CREATE USER IF NOT EXISTS '{db_user}'@'localhost' IDENTIFIED BY '{db_password}';\n"
-        f"ALTER USER '{db_user}'@'localhost' IDENTIFIED BY '{db_password}';\n"
-        f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO '{db_user}'@'localhost';\n"
-        f"CREATE USER IF NOT EXISTS '{db_user}'@'127.0.0.1' IDENTIFIED BY '{db_password}';\n"
-        f"ALTER USER '{db_user}'@'127.0.0.1' IDENTIFIED BY '{db_password}';\n"
-        f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO '{db_user}'@'127.0.0.1';\n"
-        f"CREATE USER IF NOT EXISTS '{db_user}'@'%' IDENTIFIED BY '{db_password}';\n"
-        f"ALTER USER '{db_user}'@'%' IDENTIFIED BY '{db_password}';\n"
-        f"GRANT ALL PRIVILEGES ON `{db_name}`.* TO '{db_user}'@'%';\n"
-        f"FLUSH PRIVILEGES;"
-    )
-
-    db_status, db_out, db_err = run_local_mysql_query(sql_queries, root_pwd)
-    if not db_status:
-        with open(log_file, "a") as lf:
-            lf.write(f"Error creating local database/user: {db_err.decode('utf-8', 'ignore')}\n")
-        run_remote_ssh_command(config, f"rm -f '{remote_sql_path}'")
-        if os.path.exists(local_sql_path):
-            os.remove(local_sql_path)
-        return False, f"Failed to create local database/user: {db_err.decode('utf-8', 'ignore')}"
-
-    with open(log_file, "a") as lf:
-        lf.write("Local database and user configured. Importing SQL dump...\n")
-        lf.flush()
-
-    imp_status, imp_out, imp_err = import_local_sql_dump(db_name, root_pwd, local_sql_path)
-    if not imp_status:
-        with open(log_file, "a") as lf:
-            lf.write(f"Error importing SQL dump: {imp_err.decode('utf-8', 'ignore')}\n")
-        run_remote_ssh_command(config, f"rm -f '{remote_sql_path}'")
-        if os.path.exists(local_sql_path):
-            os.remove(local_sql_path)
-        return False, f"Failed to import local SQL: {imp_err.decode('utf-8', 'ignore')}"
-
-    with open(log_file, "a") as lf:
-        lf.write("SQL dump imported successfully! Registering database in aaPanel...\n")
-        lf.flush()
-
-    register_database_in_aapanel(db_name, db_user, db_password)
-
-    run_remote_ssh_command(config, f"rm -f '{remote_sql_path}'")
-    if os.path.exists(local_sql_path):
-        os.remove(local_sql_path)
-
-    with open(log_file, "a") as lf:
-        lf.write("Database Migration Completed Successfully!\n")
-        lf.write("=========================================\n\n")
-        lf.flush()
-
+    log(f"Source Database Host: {db['host']}:{db['port']}")
+    log(f"Source Database Name: {db['name']}")
+    log(f"Source Database User: {db['user']}")
+    try:
+        user, password = copy_database(config, db, log, hosts=("localhost", "127.0.0.1", "%"))
+    except RuntimeError as e:
+        log(f"Error: {e}")
+        return False, str(e)
+    if user != db["user"]:
+        # Applied after the files are copied, see run_copy()
+        config["_db_changes"] = {"user": user, "password": password}
+    log("Database Migration Completed Successfully!")
+    log("=========================================\n")
     return True, "Database migrated successfully."
+
+def apply_db_changes(config, local_dir, log):
+    # Only when the copy of the database got another user than the original
+    changes = config.get("_db_changes")
+    if not changes:
+        return
+    mode = config.get("db_source_mode", "env")
+    remote_file = {"env": config.get("db_env_path"), "wp_config": config.get("db_wp_config_path")}.get(mode) or ""
+    remote_dir = (config.get("remote_dir") or "").rstrip("/") + "/"
+    if local_dir and remote_file.startswith(remote_dir):
+        local_file = os.path.join(local_dir, remote_file[len(remote_dir):])
+        if os.path.isfile(local_file):
+            change_db_settings(local_file, mode, changes)
+            log(f"Changed the database user in {local_file} to {changes['user']}.")
+            return
+    log(f"Warning: change the database user of the website to {changes['user']}. "
+        "Its password is in aaPanel under Databases.")
+
+def finish_files(config, local_dir, log_out, log_file):
+    # What copied files need before the website can run here: broken symlinks,
+    # Laravel's maintenance commands and ownership.
+    site_name = get_site_name_by_path(local_dir)
+    php_version = get_site_php_version(site_name) if site_name else None
+
+    auto_delete_symlinks_cfg = config.get("auto_delete_symlinks")
+    auto_delete_symlinks = bool(auto_delete_symlinks_cfg) and str(auto_delete_symlinks_cfg) in ("1", "True", "true")
+
+    def run_laravel_commands():
+        info = {"detected": False}
+        artisan_dir = find_artisan_dir(local_dir)
+        if artisan_dir:
+            log_out.write(f"Detected Laravel application (artisan found at {artisan_dir}).\n")
+            info = {"detected": True, "artisan_dir": artisan_dir, "php_version": php_version, "commands": []}
+            if not php_version:
+                log_out.write("Warning: could not determine the website's configured PHP version; skipping artisan commands.\n")
+                info["error"] = "Could not determine the website's configured PHP version."
+            else:
+                php_bin = get_php_binary(php_version)
+                if not php_bin:
+                    log_out.write(f"Warning: PHP {php_version} binary not found; skipping artisan commands.\n")
+                    info["error"] = f"PHP {php_version} binary not found."
+                else:
+                    log_out.write(f"Running Laravel maintenance commands using PHP {php_version} ({php_bin})...\n")
+                    log_out.flush()
+                    info["commands"] = run_artisan_commands(artisan_dir, php_bin, log_file)
+            log_out.flush()
+        return info
+
+    symlinks_deleted = []
+    symlink_delete_errors = []
+
+    log_out.write("Scanning for broken symlinks in the migrated folder...\n")
+    log_out.flush()
+    broken_symlinks = find_broken_symlinks(local_dir)
+    log_out.write(f"Found {len(broken_symlinks)} broken symlink(s).\n")
+
+    if auto_delete_symlinks:
+        # Delete broken symlinks (and only then run artisan) so
+        # Laravel's own maintenance commands -- storage:link in
+        # particular -- run against an already-cleaned tree
+        # instead of racing a symlink checklist the user hasn't
+        # reviewed yet.
+        if broken_symlinks:
+            log_out.write(f"Auto-deleting {len(broken_symlinks)} broken symlink(s)...\n")
+            log_out.flush()
+            symlinks_deleted, symlink_delete_errors = delete_symlinks_in_dir(local_dir, broken_symlinks)
+            log_out.write(f"Deleted {len(symlinks_deleted)} broken symlink(s).\n")
+            for err in symlink_delete_errors:
+                log_out.write(f"Warning: {err}\n")
+            broken_symlinks = [p for p in broken_symlinks if p not in symlinks_deleted]
+        log_out.flush()
+        laravel_info = run_laravel_commands()
+    else:
+        laravel_info = run_laravel_commands()
+
+    log_out.write("Setting ownership of migrated files to www:www...\n")
+    log_out.flush()
+    chown_ok, chown_err = chown_migrated_folder(local_dir)
+    if chown_ok:
+        log_out.write("Ownership set to www:www successfully.\n")
+    else:
+        log_out.write(f"Warning: failed to set ownership to www:www: {chown_err}\n")
+
+    php_symlink_issues = get_php_symlink_issues(local_dir, php_version)
+    if php_symlink_issues:
+        versions = ", ".join(i["version"] for i in php_symlink_issues)
+        log_out.write(f"PHP symlink() function is disabled for PHP version(s): {versions}\n")
+    log_out.flush()
+
+    return {
+        "chown_ok": chown_ok,
+        "chown_error": chown_err,
+        "broken_symlinks": broken_symlinks,
+        "php_symlink_issues": php_symlink_issues,
+        "auto_delete_symlinks": auto_delete_symlinks,
+        "symlinks_deleted": symlinks_deleted,
+        "symlink_delete_errors": symlink_delete_errors,
+        "laravel": laravel_info
+    }
 
 def run_copy(config):
     node_id = config.get("node_id")
@@ -966,11 +1128,8 @@ def run_copy(config):
         config.update(creds)
 
     host = config.get("host")
-    port = int(config.get("port", 22))
     username = config.get("username", "root")
     auth_type = config.get("auth_type", "password")
-    password = config.get("password", "")
-    key_content = config.get("key", "")
     remote_dir = config.get("remote_dir", "")
     local_dir = config.get("local_dir", "")
     exclude_folders = config.get("exclude_folders", "")
@@ -1039,44 +1198,22 @@ def run_copy(config):
     # Always exclude .user.ini to avoid unlinking errors due to chattr +i permissions on Linux
     rsync_cmd.append("--exclude=.user.ini")
 
-    key_path = None
-    if auth_type == "key" and key_content:
-        key_path = os.path.join(tmp_base, f"copy_key_{task_id}")
-        with open(key_path, "w") as f:
-            f.write(key_content)
-        os.chmod(key_path, 0o600)
-        rsync_cmd.extend(["-e", f"ssh -i {key_path} -p {port} -o StrictHostKeyChecking=no"])
-    else:
-        rsync_cmd.extend(["-e", f"ssh -p {port} -o StrictHostKeyChecking=no"])
+    if auth_type == "password" and not has_sshpass():
+        with open(log_file, "a") as lf:
+            lf.write("sshpass not found, attempting auto-installation...\n")
+            if not has_sshpass(install=True):
+                lf.write("Auto-installation of sshpass failed. Retrying transfer without sshpass...\n")
 
-    rsync_cmd.append(f"{username}@{host}:{remote_dir}/")
-    rsync_cmd.append(local_dir)
-
-    use_sshpass = False
-    if auth_type == "password":
-        if subprocess.call("which sshpass", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) == 0:
-            use_sshpass = True
-        else:
-            with open(log_file, "a") as lf:
-                lf.write("sshpass not found, attempting auto-installation...\n")
-            subprocess.call("yum install -y sshpass || apt-get install -y sshpass", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if subprocess.call("which sshpass", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) == 0:
-                use_sshpass = True
-            else:
-                with open(log_file, "a") as lf:
-                    lf.write("Auto-installation of sshpass failed. Retrying transfer without sshpass...\n")
-
-    final_cmd = rsync_cmd
-    if auth_type == "password" and use_sshpass:
-        final_cmd = ["sshpass", "-p", password] + rsync_cmd
+    ssh_cmd, rsync_env, key_path = ssh_program(config)
+    rsync_cmd.extend(["-e", " ".join(ssh_cmd), f"{username}@{host}:{remote_dir}/", local_dir])
 
     try:
-        with open(log_file, "w") as log_out:
+        with open(log_file, "a") as log_out:
             log_out.write(f"Copy task started at {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-            log_out.write(f"Command: {' '.join(final_cmd).replace(password, '******') if password else ' '.join(final_cmd)}\n\n")
+            log_out.write(f"Command: {' '.join(rsync_cmd)}\n\n")
             log_out.flush()
 
-            p = subprocess.Popen(final_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, close_fds=True, bufsize=1, universal_newlines=True)
+            p = subprocess.Popen(rsync_cmd, env=rsync_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, close_fds=True, bufsize=1, universal_newlines=True)
 
             current_progress = 0
             current_speed = ""
@@ -1106,84 +1243,8 @@ def run_copy(config):
             if p.returncode == 0:
                 log_out.write(f"\nCopy task completed successfully at {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
 
-                site_name = get_site_name_by_path(local_dir)
-                php_version = get_site_php_version(site_name) if site_name else None
-
-                auto_delete_symlinks_cfg = config.get("auto_delete_symlinks")
-                auto_delete_symlinks = bool(auto_delete_symlinks_cfg) and str(auto_delete_symlinks_cfg) in ("1", "True", "true")
-
-                def run_laravel_commands():
-                    info = {"detected": False}
-                    artisan_dir = find_artisan_dir(local_dir)
-                    if artisan_dir:
-                        log_out.write(f"Detected Laravel application (artisan found at {artisan_dir}).\n")
-                        info = {"detected": True, "artisan_dir": artisan_dir, "php_version": php_version, "commands": []}
-                        if not php_version:
-                            log_out.write("Warning: could not determine the website's configured PHP version; skipping artisan commands.\n")
-                            info["error"] = "Could not determine the website's configured PHP version."
-                        else:
-                            php_bin = get_php_binary(php_version)
-                            if not php_bin:
-                                log_out.write(f"Warning: PHP {php_version} binary not found; skipping artisan commands.\n")
-                                info["error"] = f"PHP {php_version} binary not found."
-                            else:
-                                log_out.write(f"Running Laravel maintenance commands using PHP {php_version} ({php_bin})...\n")
-                                log_out.flush()
-                                info["commands"] = run_artisan_commands(artisan_dir, php_bin, log_file)
-                        log_out.flush()
-                    return info
-
-                symlinks_deleted = []
-                symlink_delete_errors = []
-
-                log_out.write("Scanning for broken symlinks in the migrated folder...\n")
-                log_out.flush()
-                broken_symlinks = find_broken_symlinks(local_dir)
-                log_out.write(f"Found {len(broken_symlinks)} broken symlink(s).\n")
-
-                if auto_delete_symlinks:
-                    # Delete broken symlinks (and only then run artisan) so
-                    # Laravel's own maintenance commands -- storage:link in
-                    # particular -- run against an already-cleaned tree
-                    # instead of racing a symlink checklist the user hasn't
-                    # reviewed yet.
-                    if broken_symlinks:
-                        log_out.write(f"Auto-deleting {len(broken_symlinks)} broken symlink(s)...\n")
-                        log_out.flush()
-                        symlinks_deleted, symlink_delete_errors = delete_symlinks_in_dir(local_dir, broken_symlinks)
-                        log_out.write(f"Deleted {len(symlinks_deleted)} broken symlink(s).\n")
-                        for err in symlink_delete_errors:
-                            log_out.write(f"Warning: {err}\n")
-                        broken_symlinks = [p for p in broken_symlinks if p not in symlinks_deleted]
-                    log_out.flush()
-                    laravel_info = run_laravel_commands()
-                else:
-                    laravel_info = run_laravel_commands()
-
-                log_out.write("Setting ownership of migrated files to www:www...\n")
-                log_out.flush()
-                chown_ok, chown_err = chown_migrated_folder(local_dir)
-                if chown_ok:
-                    log_out.write("Ownership set to www:www successfully.\n")
-                else:
-                    log_out.write(f"Warning: failed to set ownership to www:www: {chown_err}\n")
-
-                php_symlink_issues = get_php_symlink_issues(local_dir, php_version)
-                if php_symlink_issues:
-                    versions = ", ".join(i["version"] for i in php_symlink_issues)
-                    log_out.write(f"PHP symlink() function is disabled for PHP version(s): {versions}\n")
-                log_out.flush()
-
-                update_status(100, "", "", "success", "", extra={
-                    "chown_ok": chown_ok,
-                    "chown_error": chown_err,
-                    "broken_symlinks": broken_symlinks,
-                    "php_symlink_issues": php_symlink_issues,
-                    "auto_delete_symlinks": auto_delete_symlinks,
-                    "symlinks_deleted": symlinks_deleted,
-                    "symlink_delete_errors": symlink_delete_errors,
-                    "laravel": laravel_info
-                })
+                apply_db_changes(config, local_dir, lambda text: log_out.write(text + "\n"))
+                update_status(100, "", "", "success", "", extra=finish_files(config, local_dir, log_out, log_file))
                 print_result(True, "Copy Completed Successfully!")
             else:
                 log_out.write(f"\nCopy task failed with exit code {p.returncode}\n")
@@ -1319,6 +1380,9 @@ if __name__ == "__main__":
         find_env_files(config)
     elif action == "copy":
         run_copy(config)
+    elif action in ("scan_websites", "copy_websites", "clean_up"):
+        import migrate_websites
+        getattr(migrate_websites, action)(config)
     elif action == "delete_symlinks":
         delete_broken_symlinks(config)
     elif action == "fix_php_symlink":
