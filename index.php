@@ -10,6 +10,19 @@ if (!defined('PLU_PATH')) {
 
 class bt_main {
     
+    // The posted values. The page can send passwords and keys as base64, so that aaPanel's filters do not change them.
+    private function read_params() {
+        $params = _post();
+        foreach (['_b64' => ['password', 'key'], '_db_b64' => ['db_password']] as $flag => $names) {
+            if (empty($params[$flag])) continue;
+            foreach ($names as $name) {
+                if (isset($params[$name])) $params[$name] = base64_decode($params[$name]);
+            }
+            unset($params[$flag]);
+        }
+        return $params;
+    }
+
     // Internal helper to invoke the Python SSH script
     private function run_helper($action, $args = []) {
         $args['action'] = $action;
@@ -78,13 +91,13 @@ class bt_main {
 
     // Test SSH connection (supports both saved Node IDs or custom detail parameters)
     public function test_connection() {
-        $params = _post();
+        $params = $this->read_params();
         return $this->run_helper("test", $params);
     }
 
     // List remote folders on the SSH target
     public function list_remote_dir() {
-        $params = _post();
+        $params = $this->read_params();
         if (empty($params['path'])) {
             $params['path'] = "/";
         }
@@ -95,7 +108,7 @@ class bt_main {
     // the user pick, if more than one is found) database credentials instead
     // of requiring a manually typed .env path
     public function find_env_files() {
-        $params = _post();
+        $params = $this->read_params();
         if (empty($params['path'])) {
             return [
                 "status" => false,
@@ -108,10 +121,7 @@ class bt_main {
 
     // Launch background file transfer using rsync in python helper
     public function start_copy() {
-        $params = _post();
-        if (!empty($params['_db_b64'])) {
-            if (isset($params['db_password'])) $params['db_password'] = base64_decode($params['db_password']);
-        }
+        $params = $this->read_params();
         
         // Basic validations
         $db_only = !empty($params['db_only']) ? true : false;
@@ -131,14 +141,77 @@ class bt_main {
             ];
         }
 
+        $db_label = "[DB: " . (!empty($params['db_name']) ? $params['db_name'] : 'Env parsed') . "]";
+        return $this->launch_task(
+            "copy",
+            $params,
+            !empty($params['remote_dir']) ? $params['remote_dir'] : $db_label,
+            !empty($params['local_dir']) ? $params['local_dir'] : $db_label
+        );
+    }
+
+    // Find the websites of another server (aaPanel, cPanel, Nginx or Apache)
+    public function scan_websites() {
+        return $this->run_helper("scan_websites", $this->read_params());
+    }
+
+    // Migrate the chosen websites and their databases, one after the other
+    public function start_websites() {
+        $params = $this->read_params();
+        $sites = array_filter(explode(",", isset($params['sites']) ? $params['sites'] : ""));
+        $message = "";
+        if (!$sites) {
+            $message = "Choose at least one website.";
+        } elseif (empty($params['files']) && empty($params['databases'])) {
+            $message = "Choose files, databases or both.";
+        } elseif (empty($params['node_id']) && empty($params['host'])) {
+            $message = "Choose a server first.";
+        } elseif ($this->running_websites()) {
+            // Two of these at the same time would get in each other's way in aaPanel
+            $message = "Another website migration is still running. Wait until it is finished.";
+        }
+        if ($message) {
+            return ["status" => false, "message" => $message, "msg" => $message];
+        }
+        $label = count($sites) === 1 ? reset($sites) : count($sites) . " websites";
+        return $this->launch_task("copy_websites", $params, $label, "/www/wwwroot", ["kind" => "websites"]);
+    }
+
+    // The website migration that is still running, so that the page can show it again
+    public function get_running_websites() {
+        return ["status" => true, "data" => ["task_id" => $this->running_websites()]];
+    }
+
+    private function running_websites() {
+        $history_file = PLU_PATH . DIRECTORY_SEPARATOR . "history.json";
+        $history = file_exists($history_file) ? json_decode(file_get_contents($history_file), true) : [];
+        foreach ($history ?: [] as $item) {
+            if (isset($item['kind']) && $item['kind'] === "websites" && $item['status'] === "running"
+                    && $this->is_running($item['pid'])) {
+                return $item['task_id'];
+            }
+        }
+        return "";
+    }
+
+    private function is_running($pid) {
+        // By its command line, because after a restart another program can have the same number
+        return strpos((string) shell_exec("ps -o args= -p " . intval($pid) . " 2>/dev/null"), "ssh_helper.py") !== false;
+    }
+
+    // Run the helper in the background and add the task to the history
+    private function launch_task($action, $params, $remote_path, $local_path, $extra = []) {
         $task_id = time() . "_" . rand(1000, 9999);
         $params['task_id'] = $task_id;
-        $params['action'] = "copy";
+        $params['action'] = $action;
         
         // Save copy arguments to a temporary config file (cross-platform temp folder)
         $config_dir = sys_get_temp_dir();
         $config_file = $config_dir . DIRECTORY_SEPARATOR . "copy_config_" . $task_id . ".json";
+        // It holds passwords, so only root may read it
+        $umask = umask(0077);
         file_put_contents($config_file, json_encode($params));
+        umask($umask);
         
         // Call helper in background
         $python_bin = "/www/server/panel/pyenv/bin/python";
@@ -154,8 +227,8 @@ class bt_main {
             pclose(popen($cmd, "r"));
             $pid = "1234"; // mock windows pid
         } else {
-            // On Linux, run using nohup in the background
-            $cmd = "nohup $python_bin " . escapeshellarg($script) . " < " . escapeshellarg($config_file) . " > /dev/null 2>&1 & echo \$!";
+            // On Linux, run using nohup in the background, in its own process group so that cancel_task can stop all of it
+            $cmd = "setsid nohup $python_bin " . escapeshellarg($script) . " < " . escapeshellarg($config_file) . " > /dev/null 2>&1 & echo \$!";
             $pid = trim(shell_exec($cmd));
         }
         
@@ -168,9 +241,6 @@ class bt_main {
         
         $host_label = !empty($params['node_id']) ? "Saved Node #" . $params['node_id'] : $params['host'];
         
-        $remote_path = !empty($params['remote_dir']) ? $params['remote_dir'] : "[DB: " . (!empty($params['db_name']) ? $params['db_name'] : 'Env parsed') . "]";
-        $local_path = !empty($params['local_dir']) ? $params['local_dir'] : "[DB: " . (!empty($params['db_name']) ? $params['db_name'] : 'Env parsed') . "]";
-        
         $history[] = [
             "task_id" => $task_id,
             "pid" => $pid,
@@ -181,7 +251,7 @@ class bt_main {
             "started_at" => time(),
             "completed_at" => null,
             "error" => ""
-        ];
+        ] + $extra;
         
         file_put_contents($history_file, json_encode($history));
         
@@ -223,6 +293,7 @@ class bt_main {
         $auto_delete_symlinks = false;
         $symlinks_deleted = [];
         $symlink_delete_errors = [];
+        $sites = [];
 
         if (file_exists($status_file)) {
             $data = json_decode(file_get_contents($status_file), true);
@@ -240,6 +311,7 @@ class bt_main {
                 $auto_delete_symlinks = isset($data['auto_delete_symlinks']) ? $data['auto_delete_symlinks'] : false;
                 $symlinks_deleted = isset($data['symlinks_deleted']) ? $data['symlinks_deleted'] : [];
                 $symlink_delete_errors = isset($data['symlink_delete_errors']) ? $data['symlink_delete_errors'] : [];
+                $sites = isset($data['sites']) ? $data['sites'] : [];
             }
         }
         
@@ -249,6 +321,17 @@ class bt_main {
             $logs = implode("", $lines);
         }
         
+        // The process can be gone without a result, for example after a restart of the server
+        if ($sites && $task_status === "running" && $this->running_websites() !== $task_id) {
+            clearstatcache();
+            $data = json_decode(file_get_contents($status_file), true);
+            if ($data && $data['status'] === "running") {
+                $task_status = $data['status'] = "error";
+                $error = $data['error'] = "The migration stopped before it was finished.";
+                file_put_contents($status_file, json_encode($data));
+            }
+        }
+
         // Handle post-completion metadata updates in history
         if ($task_status === "success" || $task_status === "error") {
             $history_file = PLU_PATH . DIRECTORY_SEPARATOR . "history.json";
@@ -290,13 +373,14 @@ class bt_main {
             "laravel" => $laravel,
             "auto_delete_symlinks" => $auto_delete_symlinks,
             "symlinks_deleted" => $symlinks_deleted,
-            "symlink_delete_errors" => $symlink_delete_errors
+            "symlink_delete_errors" => $symlink_delete_errors,
+            "sites" => $sites
         ];
     }
 
     // Delete broken symlinks left over inside a migrated folder
     public function delete_symlinks() {
-        $params = _post();
+        $params = $this->read_params();
         if (empty($params['local_dir'])) {
             return [
                 "status" => false,
@@ -316,7 +400,7 @@ class bt_main {
 
     // Remove 'symlink' from a PHP version's disable_functions and reload PHP-FPM
     public function fix_php_symlink() {
-        $params = _post();
+        $params = $this->read_params();
         return $this->run_helper("fix_php_symlink", $params);
     }
 
@@ -346,12 +430,26 @@ class bt_main {
         }
         
         if ($pid && strncasecmp(PHP_OS, 'WIN', 3) !== 0) {
-            shell_exec("kill -9 " . escapeshellarg($pid));
-            shell_exec("pkill -P " . escapeshellarg($pid)); // terminate children
+            $pid = intval($pid);
+            // The whole group. Tasks that an older version started have no group of their own.
+            shell_exec("kill -9 -- -$pid 2>/dev/null || { pkill -9 -P $pid; kill -9 $pid; } 2>/dev/null");
+            $this->run_helper("clean_up", ["task_id" => $task_id]);
         }
+        @unlink(sys_get_temp_dir() . DIRECTORY_SEPARATOR . "copy_config_" . $task_id . ".json");
         
         $status_file = sys_get_temp_dir() . DIRECTORY_SEPARATOR . "copy_status_" . $task_id . ".json";
+        $data = file_exists($status_file) ? json_decode(file_get_contents($status_file), true) : [];
+        $sites = isset($data['sites']) ? $data['sites'] : [];
+        foreach ($sites as &$site) {
+            if ($site['state'] === "running" || $site['state'] === "waiting") {
+                if ($site['state'] === "running") $site['notes'][] = "Only a part was copied.";
+                $site['state'] = "cancelled";
+                $site['step'] = "";
+            }
+        }
+        unset($site);
         file_put_contents($status_file, json_encode([
+            "sites" => $sites,
             "progress" => 0,
             "speed" => "",
             "eta" => "",

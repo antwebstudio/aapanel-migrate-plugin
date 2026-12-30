@@ -92,6 +92,18 @@
     .status-badge.running{color:#6b4a00;background:#fff6e0}
     .status-badge.error{color:#8c2415;background:#fdeeec}
 
+    /* Websites */
+    .site-check{width:28px}
+    .site-check input,.select-all input{margin:0;vertical-align:middle}
+    .site-name{font-weight:600;overflow-wrap:anywhere}
+    .site-more{font-size:12px;color:#666;overflow-wrap:anywhere}
+    .site-off td,.site-off .site-name{color:#999}
+    .ssh-table td.top{vertical-align:top}
+    .ssh-copy-container .ssh-table .left{text-align:left}
+    .ssh-actions.with-hint{display:flex;align-items:center;gap:14px}
+    .ssh-hint{font-size:13px;color:#666}
+    .ssh-note.bad{color:#8c2415;background:#fdeeec}
+
     /* History */
     .ssh-table{width:100%;table-layout:fixed;border-collapse:collapse}
     .ssh-table th,.ssh-table td{padding:8px 10px 8px 0;font-size:13px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line)}
@@ -105,7 +117,10 @@
     <div class="ssh-layout">
         <!-- Sidebar Navigation -->
         <div class="ssh-sidebar">
-            <div class="ssh-menu-item active" onclick="plugin_view.switch_tab('overview', this)">
+            <div class="ssh-menu-item active" onclick="plugin_view.switch_tab('websites', this)">
+                Websites
+            </div>
+            <div class="ssh-menu-item" onclick="plugin_view.switch_tab('overview', this)">
                 Folder Sync
             </div>
             <div class="ssh-menu-item" onclick="plugin_view.switch_tab('database', this)">
@@ -121,8 +136,114 @@
 
         <!-- Content Area -->
         <div class="ssh-content">
+            <!-- WEBSITES -->
+            <div id="tab-websites" class="tab-pane" style="height: 100%; display: flex; flex-direction: column;">
+                <div style="flex-grow: 1; overflow-y: auto; padding: 2px 8px 2px 2px; margin-bottom: 12px;">
+                    <h2 class="section-title">Migrate websites</h2>
+                    <p class="section-desc">Copy websites and their databases from another server to this one. The other server can use aaPanel, cPanel, or plain Nginx or Apache. Nothing is changed there.</p>
+
+                    <div class="ssh-group">
+                        <label class="ssh-label" for="web-ssh-node-select">Server to copy from</label>
+                        <div style="display: flex; gap: 12px; align-items: center;">
+                            <select class="ssh-select" id="web-ssh-node-select" style="flex-grow: 1;" onchange="plugin_view.clear_websites()"></select>
+                            <button class="ssh-btn ssh-btn-icon" onclick="plugin_view.load_nodes()" title="Refresh the list">
+                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="ssh-toggle-container">
+                            <label class="ssh-switch">
+                                <input type="checkbox" id="web-custom-ssh-toggle" onchange="plugin_view.toggle_web_custom_form(this.checked)">
+                                <span class="ssh-slider"></span>
+                            </label>
+                            <span>Use another server that is not in the list</span>
+                        </div>
+                    </div>
+
+                    <div class="custom-auth-box" id="web-custom-auth-box">
+                        <div class="ssh-row">
+                            <div class="ssh-col-6" style="flex: 2;">
+                                <label class="ssh-label" for="web-ssh-host">Address</label>
+                                <input type="text" class="ssh-input" id="web-ssh-host" placeholder="203.0.113.10">
+                            </div>
+                            <div class="ssh-col-6">
+                                <label class="ssh-label" for="web-ssh-port">Port</label>
+                                <input type="number" class="ssh-input" id="web-ssh-port" value="22">
+                            </div>
+                            <div class="ssh-col-6">
+                                <label class="ssh-label" for="web-ssh-user">User</label>
+                                <input type="text" class="ssh-input" id="web-ssh-user" value="root">
+                            </div>
+                        </div>
+                        <div class="ssh-group">
+                            <label class="ssh-label" for="web-ssh-auth-type">Sign in with</label>
+                            <select class="ssh-select" id="web-ssh-auth-type" onchange="plugin_view.on_web_auth_type_change()">
+                                <option value="password">Password</option>
+                                <option value="key">Private key</option>
+                            </select>
+                        </div>
+                        <div id="web-ssh-password-group">
+                            <label class="ssh-label" for="web-ssh-password">Password</label>
+                            <input type="password" class="ssh-input" id="web-ssh-password" autocomplete="new-password">
+                        </div>
+                        <div id="web-ssh-key-group" style="display: none;">
+                            <label class="ssh-label" for="web-ssh-key">Private key</label>
+                            <textarea class="ssh-textarea" id="web-ssh-key" rows="4" style="font-family: var(--font-mono);" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="ssh-group">
+                        <label class="ssh-label" for="web-folder">Folder with websites (optional)</label>
+                        <input type="text" class="ssh-input" id="web-folder" placeholder="/var/www">
+                        <div class="ssh-hint" style="margin-top: 5px;">Leave this empty to read the websites from the settings of the server. With a folder, every folder inside it is a website.</div>
+                    </div>
+
+                    <button class="ssh-btn" id="web-scan-btn" onclick="plugin_view.scan_websites()">Find websites</button>
+                    <div class="ssh-note" id="web-note" style="display: none; margin: 14px 0 0;"></div>
+
+                    <div id="web-results" style="display: none; margin-top: 18px;">
+                        <table class="ssh-table">
+                            <thead>
+                                <tr>
+                                    <th class="site-check select-all"><input type="checkbox" id="web-select-all" aria-label="Select all websites" onchange="plugin_view.select_all_websites(this.checked)"></th>
+                                    <th style="width: 48%;">Website</th>
+                                    <th class="left">Databases</th>
+                                    <th style="width: 92px;">On this server</th>
+                                </tr>
+                            </thead>
+                            <tbody id="web-list"></tbody>
+                        </table>
+
+                        <label class="ssh-label" style="margin-top: 18px;">What to copy</label>
+                        <div class="ssh-toggle-container">
+                            <label class="ssh-switch"><input type="checkbox" id="web-files" checked onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
+                            <span>Website files and settings</span>
+                        </div>
+                        <div class="ssh-toggle-container">
+                            <label class="ssh-switch"><input type="checkbox" id="web-databases" checked onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
+                            <span>MySQL databases</span>
+                        </div>
+                        <div class="ssh-toggle-container">
+                            <label class="ssh-switch"><input type="checkbox" id="web-replace-databases" onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
+                            <span>Replace databases that already exist on this server</span>
+                        </div>
+
+                        <div class="ssh-group" style="margin-top: 16px;">
+                            <label class="ssh-label" for="web-exclude">Folders to leave out (optional)</label>
+                            <input type="text" class="ssh-input" id="web-exclude" placeholder="node_modules, .git">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ssh-actions with-hint">
+                    <button class="ssh-btn ssh-btn-primary" id="web-start-btn" disabled onclick="plugin_view.start_websites()">Migrate websites</button>
+                    <span class="ssh-hint" id="web-hint">Find the websites of a server first.</span>
+                </div>
+            </div>
+
             <!-- TAB 1: OVERVIEW & SYNCHRONIZER -->
-            <div id="tab-overview" class="tab-pane" style="height: 100%; display: flex; flex-direction: column; justify-content: space-between; position: relative;">
+            <div id="tab-overview" class="tab-pane" style="display: none; height: 100%; flex-direction: column; justify-content: space-between; position: relative;">
                 
                 <!-- Scrollable Form Fields -->
                 <div class="overview-scrollable-fields" style="flex-grow: 1; overflow-y: auto; padding: 2px 8px 2px 2px; margin-bottom: 12px;">
@@ -463,7 +584,7 @@
             <!-- Transfer progress, shared by both sync tabs -->
             <div class="transfer-panel" id="transfer-panel" style="display: none;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                    <span style="font-size: 18px; font-weight: 600; color: #222;">Sync Process Telemetry</span>
+                    <span style="font-size: 18px; font-weight: 600; color: #222;" id="task-title">Sync Process Telemetry</span>
                     <span class="status-badge running" id="task-status-badge">
                         <i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> RUNNING
                     </span>
@@ -490,6 +611,14 @@
                         <div class="metric-label">Status</div>
                         <div class="metric-value" id="metric-status" style="color: var(--accent-warning);">Syncing</div>
                     </div>
+                </div>
+
+                <div id="site-progress" style="display: none; margin-bottom: 14px;">
+                    <table class="ssh-table">
+                        <thead><tr><th style="width: 34%;">Website</th><th class="left">Details</th><th style="width: 110px;">Result</th></tr></thead>
+                        <tbody id="site-progress-list"></tbody>
+                    </table>
+                    <div class="ssh-note busy" id="site-progress-done" style="display: none; margin: 12px 0 0;">Check the websites on this server before you point their domains to it.</div>
                 </div>
 
                 <label class="ssh-label">Console Log</label>
@@ -586,7 +715,17 @@
         });
     }
 
+    // Passwords and keys can have any character in them. index.php decodes this.
+    function safe_b64encode(text) {
+        return window.btoa(unescape(encodeURIComponent(text)));
+    }
+
+    function escape_html(text) {
+        return $('<div>').text(text == null ? '' : text).html().replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     var plugin_view = {
+        websites: [],
         active_task_id: null,
         status_polling_timer: null,
         active_local_dir: null,
@@ -605,6 +744,196 @@
             if (tab_name === 'history') {
                 this.load_history();
             }
+        },
+
+        // -- Websites --------------------------------------------------------
+
+        toggle_web_custom_form: function(checked) {
+            $('#web-ssh-node-select').val('').prop('disabled', checked);
+            $('#web-custom-auth-box')[checked ? 'slideDown' : 'slideUp'](250);
+            this.clear_websites();
+        },
+
+        on_web_auth_type_change: function() {
+            var key = $('#web-ssh-auth-type').val() === 'key';
+            $('#web-ssh-password-group').toggle(!key);
+            $('#web-ssh-key-group').toggle(key);
+        },
+
+        // The list belongs to one server: another server needs a new search.
+        clear_websites: function() {
+            this.websites = [];
+            $('#web-results').hide();
+            $('#web-note').hide();
+            this.update_websites();
+        },
+
+        web_note: function(text, kind) {
+            $('#web-note').attr('class', 'ssh-note ' + (kind || '')).text(text).toggle(!!text);
+            if (text) $('#web-note')[0].scrollIntoView({ block: 'nearest' });
+        },
+
+        gather_web_args: function() {
+            var args = { folder: $('#web-folder').val().trim() };
+            if ($('#web-custom-ssh-toggle').is(':checked')) {
+                args.host = $('#web-ssh-host').val().trim();
+                args.port = $('#web-ssh-port').val().trim() || 22;
+                args.username = $('#web-ssh-user').val().trim() || 'root';
+                args.auth_type = $('#web-ssh-auth-type').val();
+                args.password = safe_b64encode($('#web-ssh-password').val());
+                args.key = safe_b64encode($('#web-ssh-key').val().trim());
+                args._b64 = 1;
+                return args.host ? args : null;
+            }
+            args.node_id = $('#web-ssh-node-select').val();
+            return args.node_id ? args : null;
+        },
+
+        scan_websites: function() {
+            var self = this;
+            var args = this.gather_web_args();
+            this.clear_websites();
+            if (!args) {
+                this.web_note('Choose a server from the list, or enter the address of another one.', 'bad');
+                return;
+            }
+            var button = $('#web-scan-btn').prop('disabled', true);
+            this.web_note('Looking for websites on the other server. This can take a minute.', 'busy');
+            request_plugin(g_plugin_name, 'scan_websites', args, function(rdata) {
+                button.prop('disabled', false);
+                if (!rdata || !rdata.status || !rdata.data) {
+                    self.web_note((rdata && (rdata.message || rdata.msg)) || 'The server did not answer. Try again.', 'bad');
+                    return;
+                }
+                self.scan_args = args;  // What was searched is what gets migrated, also if the form changes later.
+                self.websites = rdata.data.websites || [];
+                if (!self.websites.length) {
+                    self.web_note('No websites were found on this server. Enter the folder that has them and search again.');
+                    return;
+                }
+                self.web_note('');
+                $('#web-list').html($.map(self.websites, self.website_row).join(''));
+                $('#web-select-all').prop('checked', false);
+                $('#web-list input').on('change', function() { self.update_websites(); });
+                $('#web-results').show()[0].scrollIntoView({ block: 'start' });
+                self.update_websites();
+            }, 120000);
+        },
+
+        website_row: function(site, index) {
+            var details = [site.path];
+            var facts = [];
+            if (site.app) facts.push(site.app === 'laravel' ? 'Laravel' : 'WordPress');
+            if (site.php) facts.push(site.php === '00' ? 'Static' : 'PHP ' + site.php.charAt(0) + '.' + site.php.slice(1));
+            if (site.domains.length > 1) facts.push(site.domains.length + ' domains');
+            if (site.ssl) facts.push('SSL');
+            if (!site.running) facts.push('Stopped');
+            if (facts.length) details.push(facts.join(', '));
+            if (site.problem) details.push(site.problem + '.');
+            var databases = $.map(site.databases, function(db) {
+                return escape_html(db.name) + (db.here ? ' <span class="site-more">(already here)</span>' : '');
+            });
+            if (site.other_db) databases.push('<span class="site-more">' + escape_html(site.other_db) + ' is not supported</span>');
+            return '<tr class="' + (site.problem ? 'site-off' : '') + '">' +
+                '<td class="top site-check"><input type="checkbox" id="web-site-' + index + '" value="' + index + '"' + (site.problem ? ' disabled' : '') + '></td>' +
+                '<td class="top"><label class="site-name" for="web-site-' + index + '">' + escape_html(site.name || 'No domain name') + '</label>' +
+                $.map(details, function(line) { return '<div class="site-more">' + escape_html(line) + '</div>'; }).join('') + '</td>' +
+                '<td class="top left" style="overflow-wrap: anywhere;">' + (databases.join('<br>') || '<span class="site-more">None found</span>') + '</td>' +
+                '<td class="top">' + (site.here ? 'Exists' : 'New') + '</td></tr>';
+        },
+
+        select_all_websites: function(checked) {
+            $('#web-list input:enabled').prop('checked', checked);
+            this.update_websites();
+        },
+
+        selected_websites: function() {
+            var self = this;
+            return $('#web-list input:checked').map(function() { return self.websites[this.value]; }).get();
+        },
+
+        update_websites: function() {
+            var count = this.websites.length ? this.selected_websites().length : 0;
+            var something = $('#web-files').is(':checked') || $('#web-databases').is(':checked');
+            $('#web-replace-databases').prop('disabled', !$('#web-databases').is(':checked'));
+            $('#web-start-btn').prop('disabled', !count || !something)
+                .text(count ? 'Migrate ' + count + (count === 1 ? ' website' : ' websites') : 'Migrate websites');
+            $('#web-hint').text(!this.websites.length ? 'Find the websites of a server first.' : !count ? 'Select the websites to migrate.' :
+                !something ? 'Choose files, databases or both.' : 'They are copied one after the other. You can close this window meanwhile.');
+        },
+
+        start_websites: function() {
+            var self = this;
+            var sites = this.selected_websites();
+            var args = $.extend({}, this.scan_args, {
+                sites: $.map(sites, function(site) { return site.name; }).join(','),
+                files: $('#web-files').is(':checked') ? 1 : 0,
+                databases: $('#web-databases').is(':checked') ? 1 : 0,
+                replace_databases: $('#web-replace-databases').is(':checked') ? 1 : 0,
+                exclude_folders: $('#web-exclude').val().trim()
+            });
+            var existing = args.files ? $.map(sites, function(site) { return site.here ? site.name : null; }) : [];
+            var replaced = args.databases && args.replace_databases ? $.map(sites, function(site) {
+                return $.map(site.databases, function(db) { return db.here ? db.name : null; });
+            }) : [];
+            var message = 'Migrate ' + sites.length + (sites.length === 1 ? ' website' : ' websites') + ' to this server?';
+            if (existing.length) message += '<br><br>These websites already exist here. Their files are overwritten: <b>' + escape_html(existing.join(', ')) + '</b>';
+            if (replaced.length) message += '<br><br>The data in these databases on this server is replaced: <b>' + escape_html(replaced.join(', ')) + '</b>';
+
+            layer.confirm(message, { title: 'Migrate websites', btn: ['Migrate', 'Cancel'] }, function(index) {
+                layer.close(index);
+                request_plugin(g_plugin_name, 'start_websites', args, function(rdata) {
+                    if (!rdata || !rdata.status) {
+                        self.web_note((rdata && (rdata.message || rdata.msg)) || 'The migration did not start. Try again.', 'bad');
+                        return;
+                    }
+                    self.show_websites_task(rdata.data.task_id);
+                }, 20000);
+            });
+        },
+
+        show_websites_task: function(task_id) {
+            this.active_task_id = task_id;
+            this.active_local_dir = null;
+            $('#transfer-panel').css('display', 'flex').hide().fadeIn(300);
+            $('#task-progress-bar').css('width', '0%');
+            $('#metric-progress').text('0%');
+            $('#metric-speed').text('--');
+            $('#metric-eta').text('--');
+            $('#metric-status').text('Starting').css('color', 'var(--text-secondary)');
+            $('#task-status-badge').attr('class', 'status-badge running').text('Running');
+            $('#terminal-console').html('');
+            $('#cancel-task-btn').show();
+            $('#close-panel-btn').hide();
+            this.reset_post_migrate_box();
+            $('#task-title').text('Migrating websites');
+            this.start_status_polling();
+        },
+
+        // The state of every website of a migration
+        render_sites: function(sites, finished) {
+            var states = { waiting: ['', 'Waiting'], running: ['running', 'Copying'], done: ['success', 'Done'], warning: ['running', 'Check notes'],
+                failed: ['error', 'Failed'], cancelled: ['error', 'Cancelled'] };
+            $('#site-progress-list').html($.map(sites, function(site) {
+                var state = states[site.state] || ['', site.state];
+                var lines = $.map(site.notes || [], escape_html);
+                if (site.step) lines.push(escape_html(site.step));
+                return '<tr><td class="top" style="overflow-wrap: anywhere;">' + escape_html(site.name) + '</td>' +
+                    '<td class="top left site-more">' + lines.join('<br>') + '</td>' +
+                    '<td class="top"><span class="status-badge ' + state[0] + '">' + escape_html(state[1]) + '</span></td></tr>';
+            }).join(''));
+            $('#site-progress').show();
+            $('#site-progress-done').toggle(finished && sites.some(function(s) { return s.state === 'done' || s.state === 'warning'; }));
+        },
+
+        // Show a migration that is still running when the window is opened again
+        resume_websites: function() {
+            var self = this;
+            request_plugin(g_plugin_name, 'get_running_websites', {}, function(rdata) {
+                if (rdata && rdata.status && rdata.data && rdata.data.task_id && !self.active_task_id) {
+                    self.show_websites_task(rdata.data.task_id);
+                }
+            });
         },
 
         // Toggle custom auth parameters form
@@ -964,7 +1293,7 @@
         // Initialize lists of saved hosts nodes
         load_nodes: function() {
             var select = $('#ssh-node-select');
-            var db_select = $('#db-ssh-node-select');
+            var db_select = $('#db-ssh-node-select, #web-ssh-node-select');
             select.html('<option value="">-- Refreshing nodes list... --</option>');
             if (db_select.length) {
                 db_select.html('<option value="">-- Refreshing nodes list... --</option>');
@@ -1209,6 +1538,7 @@
             }
             
             var self = this;
+            var task_id = this.active_task_id;
             this.status_polling_timer = setInterval(function() {
                 if (!self.active_task_id) {
                     clearInterval(self.status_polling_timer);
@@ -1224,15 +1554,19 @@
                         }
                     }
 
-                    if (!rdata.status) {
+                    // A late answer must not bring back a task that was closed or cancelled.
+                    if (!rdata.status || self.active_task_id !== task_id || self.finished_task_id === task_id) {
                         return;
                     }
+                    var sites = rdata.sites && rdata.sites.length ? rdata.sites : null;
+                    if (sites) self.render_sites(sites, rdata.task_status !== 'running');
+                    if (rdata.task_status !== 'running') self.finished_task_id = task_id;
 
                     var pct = rdata.progress + '%';
                     $('#task-progress-bar').css('width', pct);
                     $('#metric-progress').text(pct);
-                    $('#metric-speed').text(rdata.speed || 'Checking...');
-                    $('#metric-eta').text(rdata.eta || 'Calculating...');
+                    $('#metric-speed').text(rdata.speed || (sites ? '--' : 'Checking...'));
+                    $('#metric-eta').text(rdata.eta || (sites ? '--' : 'Calculating...'));
                     
                     if (rdata.logs) {
                         var lines = rdata.logs.split('\n');
@@ -1245,7 +1579,7 @@
                             } else if (lines[i].includes('completed successfully')) {
                                 cls = 'success';
                             }
-                            html += '<div class="terminal-line ' + cls + '">' + lines[i] + '</div>';
+                            html += '<div class="terminal-line ' + cls + '">' + escape_html(lines[i]) + '</div>';
                         }
                         var console_el = $('#terminal-console');
                         console_el.html(html);
@@ -1258,6 +1592,11 @@
                         $('#task-status-badge').attr('class', 'status-badge success').html('SUCCESS');
                         $('#cancel-task-btn').hide();
                         $('#close-panel-btn').show();
+                        if (sites) {
+                            $('#task-title').text('Websites migrated');
+                            $('#task-status-badge').text('Done');
+                            return;
+                        }
                         self.render_post_migrate(rdata);
                         layer.msg('Folder copy completed successfully!', { icon: 1 });
                     } else if (rdata.task_status === 'error') {
@@ -1267,6 +1606,12 @@
                         $('#cancel-task-btn').hide();
                         $('#close-panel-btn').show();
                         
+                        if (sites) {
+                            $('#task-title').text('Migration finished with problems');
+                            $('#task-status-badge').text('Not complete');
+                            $('#metric-status').text(rdata.error).css('font-size', '13px');
+                            return;
+                        }
                         var error_text = rdata.error || 'Check copy logs console for details.';
                         $('#terminal-console').append('<div class="terminal-line error">Process Aborted: ' + error_text + '</div>');
                         layer.open({
@@ -1274,7 +1619,7 @@
                             content: '<div style="color: var(--accent-danger); font-weight: 500;">Transfer completed with errors:<br><br><span style="font-family:var(--font-mono); font-size:12.5px;">' + error_text + '</span></div>'
                         });
                     } else {
-                        $('#metric-status').text('Syncing').css('color', 'var(--accent-warning)');
+                        $('#metric-status').text(sites ? 'Copying' : 'Syncing').css('color', 'var(--accent-warning)');
                     }
                 });
             }, 1500);
@@ -1282,6 +1627,11 @@
 
         // Reset the post-migration checklist (ownership/Laravel/symlink reminders) shown after a successful copy
         reset_post_migrate_box: function() {
+            this.finished_task_id = null;
+            $('#task-title').text('Sync Process Telemetry');
+            $('#site-progress, #site-progress-done').hide();
+            $('#site-progress-list').html('');
+            $('#metric-status').css('font-size', '');
             $('#post-migrate-box').hide();
             $('#chown-status').text('');
             $('#laravel-box').hide();
@@ -1467,7 +1817,8 @@
 
                     if (rdata.status) {
                         layer.msg('Transfer successfully terminated.', { icon: 1 });
-                        clearInterval(self.status_polling_timer);
+                        // For websites one more answer shows which ones are finished.
+                        if (!$('#site-progress').is(':visible')) clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Cancelled').css('color', 'var(--accent-danger)');
                         $('#task-status-badge').attr('class', 'status-badge error').html('CANCELLED');
                         $('#cancel-task-btn').hide();
@@ -1581,7 +1932,7 @@
                         } else if (lines[i].includes('completed successfully')) {
                             cls = 'success';
                         }
-                        terminal_html += '<div class="terminal-line ' + cls + '">' + lines[i] + '</div>';
+                        terminal_html += '<div class="terminal-line ' + cls + '">' + escape_html(lines[i]) + '</div>';
                     }
                 } else {
                     terminal_html = '<div class="terminal-line system">No log file records found for this transfer task.</div>';
@@ -1623,6 +1974,7 @@
     // Auto initialize dropdown nodes and websites
     plugin_view.load_nodes();
     plugin_view.load_websites();
+    plugin_view.resume_websites();
 
     // Debounced re-scan for .env files as the Database Migration tab's remote
     // path or custom SSH host is typed (node/toggle changes re-scan immediately
