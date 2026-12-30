@@ -1,476 +1,104 @@
 <style>
-    /* Premium Visual Styling System for SSH Copy Plugin */
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Fira+Code:wght@400;500&display=swap');
-
-    :root {
-        --bg-dark: #0f172a;
-        --bg-card: rgba(30, 41, 59, 0.7);
-        --border-glass: rgba(255, 255, 255, 0.08);
-        --accent-primary: #8C1A1A;
-        --accent-glow: rgba(140, 26, 26, 0.15);
-        --accent-success: #10b981;
-        --accent-warning: #f59e0b;
-        --accent-danger: #ef4444;
-        --text-primary: #f8fafc;
-        --text-secondary: #94a3b8;
-        --font-main: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        --font-mono: 'Fira Code', monospace;
+    /* Same look as the Claude Connector plugin (aapanel-mcp). The colours are also used in the layer.js windows this page opens. */
+    .ssh-copy-container, .layui-layer {
+        --line: #eee;
+        --accent-primary: #15802b;
+        --accent-success: #15802b;
+        --accent-warning: #6b4a00;
+        --accent-danger: #8c2415;
+        --text-primary: #333;
+        --text-secondary: #666;
+        --font-mono: Menlo, Consolas, monospace;
     }
 
-    /* Override Layer UI standard styles for a seamless experience */
-    .layui-layer-page {
-        background-color: var(--bg-dark) !important;
-        border-radius: 12px !important;
-        box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5) !important;
-        border: 1px solid var(--border-glass) !important;
-    }
-    .layui-layer-title {
-        background: #1e293b !important;
-        color: var(--text-primary) !important;
-        border-bottom: 1px solid var(--border-glass) !important;
-    }
+    .ssh-copy-container{height:640px;max-height:calc(100vh - 90px);overflow:hidden;box-sizing:border-box;padding:14px 26px 22px;
+        font-size:14px;line-height:1.55;color:#333;background:#fff}
+    .ssh-layout{display:flex;flex-direction:column;height:100%}
 
-    /* Plugin container stylesheet */
-    .ssh-copy-container {
-        font-family: var(--font-main);
-        background-color: var(--bg-dark);
-        color: var(--text-primary);
-        padding: 20px;
-        box-sizing: border-box;
-        height: 580px;
-        overflow: hidden;
-    }
+    /* Tabs */
+    .ssh-sidebar{flex:none;display:flex;gap:24px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+    .ssh-menu-item{padding:8px 0;margin-bottom:-1px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;
+        font-size:14px;line-height:1.55;color:#666;cursor:pointer}
+    .ssh-menu-item:hover{color:#15802b}
+    .ssh-menu-item.active{border-bottom-color:#15802b;font-weight:600;color:#15802b}
+    .ssh-content{position:relative;flex:1;min-height:0}
 
-    /* Modern Layout Split */
-    .ssh-layout {
-        display: flex;
-        gap: 20px;
-        height: 100%;
-    }
+    .section-title{margin:0 0 4px;font-size:18px;font-weight:600;line-height:1.55;color:#222}
+    .section-desc{margin:0 0 16px;font-size:13px;color:#666}
 
-    .ssh-sidebar {
-        width: 180px;
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-    }
+    /* Form */
+    .ssh-group{margin-bottom:16px}
+    .ssh-row{display:flex;gap:14px;margin-bottom:16px}
+    .ssh-col-6{flex:1;min-width:0}
+    .ssh-label{display:block;margin:0 0 5px;font-size:13px;font-weight:600;color:#333}
+    .ssh-input,.ssh-select,.ssh-textarea{display:block;width:100%;height:36px;padding:0 10px;font-size:14px;font-weight:400;color:#333;
+        background:#fff;border:1px solid #ccc;border-radius:4px;box-sizing:border-box}
+    .ssh-textarea{height:auto;padding:8px 10px;font-size:13px}
+    .ssh-input:focus,.ssh-select:focus,.ssh-textarea:focus{border-color:#20a53a;outline:2px solid #bfe5c7}
+    .ssh-select:disabled{background:#f5f6f5;color:#666}
+    .custom-auth-box{display:none;margin:12px 0 16px;padding:14px;background:#f5f6f5;border:1px solid #e4e7e5;border-radius:4px}
 
-    .ssh-content {
-        flex-grow: 1;
-        background: var(--bg-card);
-        backdrop-filter: blur(16px);
-        border: 1px solid var(--border-glass);
-        border-radius: 12px;
-        padding: 20px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-        height: 100%;
-        box-sizing: border-box;
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-        position: relative;
-    }
+    .ssh-copy-container input[type=checkbox]{accent-color:#15802b}
 
-    /* Elegant Sidebar Menu Items */
-    .ssh-menu-item {
-        display: flex;
-        align-items: center;
-        padding: 12px 16px;
-        margin-bottom: 8px;
-        border-radius: 8px;
-        color: var(--text-secondary);
-        font-weight: 500;
-        cursor: pointer;
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        border: 1px solid transparent;
-    }
+    /* Buttons */
+    .ssh-btn{flex:none;padding:6px 12px;font-size:13px;line-height:1.4;color:#333;background:#fff;border:1px solid #ccc;border-radius:4px;cursor:pointer}
+    .ssh-btn:hover{border-color:#20a53a}
+    .ssh-btn:focus-visible{outline:2px solid #20a53a;outline-offset:2px}
+    .ssh-btn[disabled]{opacity:.55;cursor:default}
+    .ssh-btn-primary{padding:11px 24px;font-size:16px;font-weight:600;color:#fff;background:#15802b;border-color:#15802b}
+    .ssh-btn-primary:hover{background:#106a22;border-color:#106a22}
+    .ssh-btn-danger{color:#8c2415}
+    .ssh-btn-danger:hover{border-color:#8c2415}
+    .ssh-btn-icon{height:36px;padding:0 11px}
+    .refresh-icon{display:block}
+    .ssh-actions{flex:none;padding-top:14px;border-top:1px solid var(--line)}
 
-    .ssh-menu-item:hover {
-        background: rgba(255, 255, 255, 0.03);
-        color: var(--text-primary);
-    }
+    /* Switches */
+    .ssh-toggle-container{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px;color:#666}
+    .ssh-switch{position:relative;flex:none;display:inline-block;width:34px;height:18px;margin:0}
+    .ssh-switch input{width:0;height:0;margin:0;opacity:0}
+    .ssh-slider{position:absolute;inset:0;background:#ccc;border-radius:18px;cursor:pointer;transition:background .2s}
+    .ssh-slider:before{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;background:#fff;border-radius:50%;transition:transform .2s}
+    .ssh-switch input:checked + .ssh-slider{background:#15802b}
+    .ssh-switch input:checked + .ssh-slider:before{transform:translateX(16px)}
+    .ssh-switch input:focus-visible + .ssh-slider{outline:2px solid #20a53a;outline-offset:2px}
 
-    .ssh-menu-item.active {
-        background: var(--accent-glow);
-        color: #fca5a5;
-        border: 1px solid rgba(140, 26, 26, 0.3);
-        box-shadow: 0 4px 12px rgba(140, 26, 26, 0.1);
-    }
+    /* Suggested values */
+    .presets-container{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+    .preset-chip{padding:2px 8px;font-size:12px;color:#666;background:#fff;border:1px solid #ccc;border-radius:4px;cursor:pointer}
+    .preset-chip:hover{border-color:#20a53a;color:#15802b}
+    .preset-chip.active{background:#eef6f0;border-color:#15802b;color:#1d4d2a}
 
-    /* Main Section Typography */
-    .section-title {
-        font-size: 20px;
-        font-weight: 700;
-        margin-bottom: 8px;
-        color: var(--text-primary);
-    }
+    /* Progress of a transfer, shown over the form */
+    .transfer-panel{position:absolute;inset:-4px;z-index:10;padding:4px;display:flex;flex-direction:column;box-sizing:border-box;overflow-y:auto;background:#fff}
+    .transfer-panel>*{flex-shrink:0}
+    .dashboard-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:16px}
+    .metric-label{font-size:13px;color:#666}
+    .metric-value{font-size:16px;font-weight:600;color:#222}
+    .progress-bar-container{height:8px;margin-bottom:16px;background:#e4e7e5;border-radius:4px;overflow:hidden}
+    .progress-bar-fill{width:0;height:100%;background:#15802b;border-radius:4px;transition:width .4s ease}
+    .terminal-console{height:180px;overflow-y:auto;box-sizing:border-box;padding:8px 10px;font-family:var(--font-mono);font-size:12px;line-height:1.6;
+        color:#333;background:#f5f6f5;border:1px solid #e4e7e5;border-radius:4px}
+    .terminal-line{margin-bottom:2px;white-space:pre-wrap;overflow-wrap:anywhere}
+    .terminal-line.error{color:#8c2415}
+    .terminal-line.success{color:#15802b}
+    .terminal-line.system{color:#666}
 
-    .section-desc {
-        font-size: 13px;
-        color: var(--text-secondary);
-        margin-bottom: 20px;
-        line-height: 1.5;
-    }
+    .ssh-note{margin-bottom:12px;padding:10px 14px;font-size:13px;color:#6b4a00;background:#fff6e0;border-radius:4px;overflow-wrap:anywhere}
+    .ssh-note.busy{color:#1d4d2a;background:#eef6f0}
 
-    /* Advanced Form Controls */
-    .ssh-group {
-        margin-bottom: 20px;
-    }
+    .status-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;font-size:12px;border-radius:4px;white-space:nowrap}
+    .status-badge.success{color:#1d4d2a;background:#eef6f0}
+    .status-badge.running{color:#6b4a00;background:#fff6e0}
+    .status-badge.error{color:#8c2415;background:#fdeeec}
 
-    .ssh-label {
-        display: block;
-        font-size: 13px;
-        font-weight: 600;
-        color: var(--text-primary);
-        margin-bottom: 8px;
-    }
-
-    .ssh-input, .ssh-select, .ssh-textarea {
-        width: 100%;
-        background: rgba(15, 23, 42, 0.6);
-        border: 1px solid var(--border-glass);
-        border-radius: 8px;
-        color: var(--text-primary);
-        padding: 10px 14px;
-        font-size: 13.5px;
-        outline: none;
-        transition: all 0.25s ease;
-        box-sizing: border-box;
-    }
-
-    .ssh-input:focus, .ssh-select:focus, .ssh-textarea:focus {
-        border-color: var(--accent-primary);
-        box-shadow: 0 0 0 3px rgba(140, 26, 26, 0.25);
-        background: rgba(15, 23, 42, 0.8);
-    }
-
-    /* Row grids */
-    .ssh-row {
-        display: flex;
-        gap: 16px;
-        margin-bottom: 16px;
-    }
-
-    .ssh-col-6 {
-        flex: 1;
-        min-width: 0;
-    }
-
-    /* Glowing Buttons */
-    .ssh-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 10px 20px;
-        font-size: 13px;
-        font-weight: 600;
-        border-radius: 8px;
-        cursor: pointer;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-        border: 1px solid transparent;
-        text-align: center;
-    }
-
-    .ssh-btn-primary {
-        background: var(--accent-primary);
-        color: white;
-    }
-    .ssh-btn-primary:hover {
-        background: #731414;
-        box-shadow: 0 0 15px rgba(140, 26, 26, 0.4);
-    }
-
-    .ssh-btn-success {
-        background: var(--accent-success);
-        color: white;
-    }
-    .ssh-btn-success:hover {
-        background: #059669;
-        box-shadow: 0 0 15px rgba(16, 185, 129, 0.4);
-    }
-
-    .ssh-btn-secondary {
-        background: rgba(255, 255, 255, 0.08);
-        color: var(--text-primary);
-        border: 1px solid var(--border-glass);
-    }
-    .ssh-btn-secondary:hover {
-        background: rgba(255, 255, 255, 0.12);
-    }
-
-    .ssh-btn-danger {
-        background: var(--accent-danger);
-        color: white;
-    }
-    .ssh-btn-danger:hover {
-        background: #dc2626;
-        box-shadow: 0 0 15px rgba(239, 68, 68, 0.4);
-    }
-
-    /* Custom Form Layout Box */
-    .custom-auth-box {
-        background: rgba(15, 23, 42, 0.3);
-        border: 1px dashed var(--border-glass);
-        border-radius: 8px;
-        padding: 16px;
-        margin-top: 12px;
-        display: none;
-    }
-
-    /* Beautiful Toggle Switches */
-    .ssh-toggle-container {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        cursor: pointer;
-        margin-top: 8px;
-    }
-
-    .ssh-switch {
-        position: relative;
-        display: inline-block;
-        width: 38px;
-        height: 20px;
-    }
-
-    .ssh-switch input {
-        opacity: 0;
-        width: 0;
-        height: 0;
-    }
-
-    .ssh-slider {
-        position: absolute;
-        cursor: pointer;
-        top: 0; left: 0; right: 0; bottom: 0;
-        background-color: rgba(255, 255, 255, 0.1);
-        transition: .3s;
-        border-radius: 20px;
-        border: 1px solid var(--border-glass);
-    }
-
-    .ssh-slider:before {
-        position: absolute;
-        content: "";
-        height: 14px;
-        width: 14px;
-        left: 2px;
-        bottom: 2px;
-        background-color: white;
-        transition: .3s;
-        border-radius: 50%;
-    }
-
-    input:checked + .ssh-slider {
-        background-color: var(--accent-primary);
-    }
-
-    input:checked + .ssh-slider:before {
-        transform: translateX(18px);
-    }
-
-    /* Presets Chips */
-    .presets-container {
-        display: flex;
-        gap: 8px;
-        margin-top: 8px;
-        flex-wrap: wrap;
-    }
-
-    .preset-chip {
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid var(--border-glass);
-        padding: 4px 10px;
-        border-radius: 100px;
-        font-size: 11px;
-        color: var(--text-secondary);
-        cursor: pointer;
-        transition: all 0.2s;
-    }
-
-    .preset-chip:hover {
-        background: var(--accent-glow);
-        color: #fca5a5;
-        border-color: rgba(140, 26, 26, 0.3);
-    }
-
-    .preset-chip.active {
-        background: var(--accent-primary);
-        color: white;
-        border-color: var(--accent-primary);
-    }
-
-    /* Interactive Transfer / Dashboard Panel */
-    .transfer-panel {
-        background: #090d16;
-        border: 1px solid var(--border-glass);
-        border-radius: 12px;
-        padding: 20px;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
-        position: absolute;
-        top: 0; left: 0; right: 0; bottom: 0;
-        z-index: 10;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-    }
-
-    .dashboard-metrics {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 16px;
-        margin-bottom: 20px;
-    }
-
-    .metric-card {
-        background: rgba(255, 255, 255, 0.02);
-        border: 1px solid var(--border-glass);
-        padding: 12px 16px;
-        border-radius: 8px;
-        text-align: center;
-    }
-
-    .metric-value {
-        font-size: 16px;
-        font-weight: 700;
-        color: var(--text-primary);
-        margin-top: 4px;
-    }
-
-    .metric-label {
-        font-size: 11px;
-        color: var(--text-secondary);
-        text-transform: uppercase;
-        letter-spacing: 0.5px;
-    }
-
-    /* Elegant Pulsing Progress Bar */
-    .progress-bar-container {
-        height: 10px;
-        background: rgba(255, 255, 255, 0.05);
-        border-radius: 10px;
-        overflow: hidden;
-        margin-bottom: 20px;
-        border: 1px solid rgba(255, 255, 255, 0.03);
-    }
-
-    .progress-bar-fill {
-        height: 100%;
-        width: 0%;
-        background: var(--accent-primary);
-        border-radius: 10px;
-        transition: width 0.4s ease;
-        box-shadow: 0 0 10px rgba(140, 26, 26, 0.5);
-    }
-
-    /* Terminal Console Style Output Window */
-    .terminal-console {
-        background: #020617;
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        border-radius: 8px;
-        padding: 16px;
-        height: 180px;
-        overflow-y: auto;
-        font-family: var(--font-mono);
-        font-size: 12px;
-        color: #fca5a5;
-        line-height: 1.6;
-        box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.8);
-    }
-
-    .terminal-line {
-        margin-bottom: 4px;
-        white-space: pre-wrap;
-    }
-
-    .terminal-line.error { color: var(--accent-danger); }
-    .terminal-line.success { color: var(--accent-success); }
-    .terminal-line.system { color: var(--text-secondary); font-style: italic; }
-
-    /* Beautiful Status Badge */
-    .status-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 4px 8px;
-        border-radius: 100px;
-        font-size: 11px;
-        font-weight: 600;
-        gap: 6px;
-    }
-
-    .status-badge.success {
-        background: rgba(16, 185, 129, 0.15);
-        color: var(--accent-success);
-        border: 1px solid rgba(16, 185, 129, 0.3);
-    }
-
-    .status-badge.running {
-        background: rgba(245, 158, 11, 0.15);
-        color: var(--accent-warning);
-        border: 1px solid rgba(245, 158, 11, 0.3);
-    }
-
-    .status-badge.error {
-        background: rgba(239, 68, 68, 0.15);
-        color: var(--accent-danger);
-        border: 1px solid rgba(239, 68, 68, 0.3);
-    }
-
-    /* Table styles for history log */
-    .ssh-table {
-        width: 100%;
-        border-collapse: collapse;
-        margin-top: 16px;
-        table-layout: fixed;
-    }
-
-    .ssh-table th, .ssh-table td {
-        padding: 12px 16px;
-        text-align: left;
-        border-bottom: 1px solid var(--border-glass);
-        font-size: 13px;
-    }
-
-    .ssh-table th {
-        color: var(--text-secondary);
-        font-weight: 600;
-        background: rgba(255, 255, 255, 0.01);
-    }
-
-    .ssh-table td {
-        color: var(--text-primary);
-    }
-
-    .ssh-table tr:hover {
-        background: rgba(255, 255, 255, 0.02);
-    }
-
-    .path-cell {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    /* Pulsing animation */
-    @keyframes pulse {
-        0% { opacity: 0.6; }
-        50% { opacity: 1; }
-        100% { opacity: 0.6; }
-    }
-    .pulse-status {
-        animation: pulse 1.5s infinite;
-    }
-
-    /* Refresh Custom Icon Animation */
-    .refresh-icon {
-        display: inline-block;
-        vertical-align: middle;
-        transition: transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-    .ssh-btn:hover .refresh-icon {
-        transform: rotate(360deg);
-    }
+    /* History */
+    .ssh-table{width:100%;table-layout:fixed;border-collapse:collapse}
+    .ssh-table th,.ssh-table td{padding:8px 10px 8px 0;font-size:13px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line)}
+    .ssh-table th{font-weight:400;color:#666}
+    .ssh-table td{color:#333}
+    .ssh-table th:last-child,.ssh-table td:last-child{padding-right:0;text-align:right}
+    .path-cell{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 </style>
 
 <div class="ssh-copy-container">
@@ -478,16 +106,16 @@
         <!-- Sidebar Navigation -->
         <div class="ssh-sidebar">
             <div class="ssh-menu-item active" onclick="plugin_view.switch_tab('overview', this)">
-                <i class="layui-icon layui-icon-transfer" style="margin-right: 8px;"></i> Folder Sync
+                Folder Sync
             </div>
             <div class="ssh-menu-item" onclick="plugin_view.switch_tab('database', this)">
-                <i class="layui-icon layui-icon-data" style="margin-right: 8px;"></i> Database Sync
+                Database Sync
             </div>
             <div class="ssh-menu-item" onclick="plugin_view.switch_tab('history', this)">
-                <i class="layui-icon layui-icon-log" style="margin-right: 8px;"></i> History Log
+                History Log
             </div>
             <div class="ssh-menu-item" onclick="plugin_view.switch_tab('about', this)">
-                <i class="layui-icon layui-icon-about" style="margin-right: 8px;"></i> About
+                About
             </div>
         </div>
 
@@ -497,7 +125,7 @@
             <div id="tab-overview" class="tab-pane" style="height: 100%; display: flex; flex-direction: column; justify-content: space-between; position: relative;">
                 
                 <!-- Scrollable Form Fields -->
-                <div class="overview-scrollable-fields" style="flex-grow: 1; overflow-y: auto; padding-right: 8px; margin-bottom: 12px;">
+                <div class="overview-scrollable-fields" style="flex-grow: 1; overflow-y: auto; padding: 2px 8px 2px 2px; margin-bottom: 12px;">
                     <h2 class="section-title">SSH Folder Sync</h2>
                     <p class="section-desc">Instantly transfer folders from a remote SSH server to a local path using high-performance `rsync` with live monitoring.</p>
 
@@ -508,8 +136,8 @@
                             <select class="ssh-select" id="ssh-node-select" style="flex-grow: 1;" onchange="plugin_view.on_node_change()">
                                 <option value="">-- Loading Nodes List... --</option>
                             </select>
-                            <button class="ssh-btn ssh-btn-secondary" onclick="plugin_view.load_nodes()" title="Refresh Nodes List">
-                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                            <button class="ssh-btn ssh-btn-secondary ssh-btn-icon" onclick="plugin_view.load_nodes()" title="Refresh Nodes List">
+                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
                                 </svg>
                             </button>
@@ -520,7 +148,7 @@
                                 <input type="checkbox" id="custom-ssh-toggle" onchange="plugin_view.toggle_custom_form(this.checked)">
                                 <span class="ssh-slider"></span>
                             </label>
-                            <span style="font-size: 12.5px; color: var(--text-secondary);">Use custom SSH parameters</span>
+                            <span>Use custom SSH parameters</span>
                         </div>
                     </div>
 
@@ -560,7 +188,7 @@
                     </div>
 
                     <button class="ssh-btn ssh-btn-secondary" onclick="plugin_view.test_connection()">
-                        <i class="layui-icon layui-icon-auz" style="margin-right: 6px;"></i> Test Connection
+                        Test Connection
                     </button>
                 </div>
 
@@ -582,8 +210,8 @@
                             <select class="ssh-select" id="local-website-select" onchange="plugin_view.on_website_change()" style="flex-grow: 1;">
                                 <option value="">-- Select aaPanel Site --</option>
                             </select>
-                            <button class="ssh-btn ssh-btn-secondary" onclick="plugin_view.load_websites()" title="Refresh Websites List">
-                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                            <button class="ssh-btn ssh-btn-secondary ssh-btn-icon" onclick="plugin_view.load_websites()" title="Refresh Websites List">
+                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
                                 </svg>
                             </button>
@@ -608,37 +236,37 @@
                 </div>
 
                 <div class="ssh-row">
-                    <div class="ssh-toggle-container" style="flex: 1;">
+                    <div class="ssh-toggle-container" style="flex: auto;">
                         <label class="ssh-switch">
                             <input type="checkbox" id="sync-mode">
                             <span class="ssh-slider"></span>
                         </label>
-                        <span style="font-size: 12.5px; color: var(--text-secondary);">Sync Mode (Delete local extras)</span>
+                        <span>Sync Mode (Delete local extras)</span>
                     </div>
 
-                    <div class="ssh-toggle-container" style="flex: 1;">
+                    <div class="ssh-toggle-container" style="flex: auto;">
                         <label class="ssh-switch">
                             <input type="checkbox" id="overwrite" checked>
                             <span class="ssh-slider"></span>
                         </label>
-                        <span style="font-size: 12.5px; color: var(--text-secondary);">Overwrite existing</span>
+                        <span>Overwrite existing</span>
                     </div>
 
-                    <div class="ssh-toggle-container" style="flex: 1;">
+                    <div class="ssh-toggle-container" style="flex: auto;">
                         <label class="ssh-switch">
                             <input type="checkbox" id="auto-delete-symlinks">
                             <span class="ssh-slider"></span>
                         </label>
-                        <span style="font-size: 12.5px; color: var(--text-secondary);">Auto-delete broken symlinks</span>
+                        <span>Auto-delete broken symlinks</span>
                     </div>
                 </div>
 
                 </div> <!-- End Scrollable Fields -->
 
                 <!-- Main Action Button (Pinned to Bottom) -->
-                <div style="flex-shrink: 0; border-top: 1px solid var(--border-glass); padding-top: 12px; width: 100%;">
-                    <button class="ssh-btn ssh-btn-primary" id="start-copy-btn" style="width: 100%; font-size: 13.5px; padding: 10px 20px;" onclick="plugin_view.start_transfer()">
-                        <i class="layui-icon layui-icon-release" style="margin-right: 8px;"></i> Execute Sync
+                <div class="ssh-actions">
+                    <button class="ssh-btn ssh-btn-primary" id="start-copy-btn" onclick="plugin_view.start_transfer()">
+                        Execute Sync
                     </button>
                 </div>
             </div>
@@ -647,7 +275,7 @@
             <div id="tab-database" class="tab-pane" style="display: none; height: 100%; flex-direction: column; justify-content: space-between; position: relative;">
                 
                 <!-- Scrollable Fields -->
-                <div class="db-scrollable-fields" style="flex-grow: 1; overflow-y: auto; padding-right: 8px; margin-bottom: 12px;">
+                <div class="db-scrollable-fields" style="flex-grow: 1; overflow-y: auto; padding: 2px 8px 2px 2px; margin-bottom: 12px;">
                     <h2 class="section-title">Database Migration</h2>
                     <p class="section-desc">Export a remote MySQL database using SSH, download the backup dump, and automatically create a matching local database, user, and credentials natively within aaPanel.</p>
 
@@ -658,8 +286,8 @@
                             <select class="ssh-select" id="db-ssh-node-select" style="flex-grow: 1;" onchange="plugin_view.on_db_node_change()">
                                 <option value="">-- Choose saved aaPanel SSH Node --</option>
                             </select>
-                            <button class="ssh-btn ssh-btn-secondary" onclick="plugin_view.load_nodes()" title="Refresh Nodes List">
-                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                            <button class="ssh-btn ssh-btn-secondary ssh-btn-icon" onclick="plugin_view.load_nodes()" title="Refresh Nodes List">
+                                <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
                                 </svg>
                             </button>
@@ -670,7 +298,7 @@
                                 <input type="checkbox" id="db-custom-ssh-toggle" onchange="plugin_view.toggle_db_custom_form(this.checked)">
                                 <span class="ssh-slider"></span>
                             </label>
-                            <span style="font-size: 12.5px; color: var(--text-secondary);">Use custom SSH parameters</span>
+                            <span>Use custom SSH parameters</span>
                         </div>
                     </div>
 
@@ -710,12 +338,12 @@
                         </div>
 
                         <button class="ssh-btn ssh-btn-secondary" onclick="plugin_view.test_db_connection()">
-                            <i class="layui-icon layui-icon-auz" style="margin-right: 6px;"></i> Test SSH Connection
+                            Test SSH Connection
                         </button>
                     </div>
 
                     <!-- Database config form -->
-                    <div class="ssh-group" style="margin-top: 20px; border-top: 1px solid var(--border-glass); padding-top: 20px;">
+                    <div class="ssh-group" style="margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px;">
                         <label class="ssh-label">2. Source DB Credentials Mode</label>
                         <select class="ssh-select" id="db-source-mode" onchange="plugin_view.on_db_source_mode_change()">
                             <option value="env">Read from remote .env file</option>
@@ -732,8 +360,8 @@
                             <span class="preset-chip" onclick="plugin_view.fill_db_remote('/root/')">/root/</span>
                             <span class="preset-chip" onclick="plugin_view.fill_db_remote('/home/')">/home/</span>
                         </div>
-                        <p style="font-size: 11px; color: var(--text-secondary); margin: 10px 0 4px;">Remote .env File</p>
-                        <div id="db-env-scan-status" style="font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">Enter the remote source path above to search for a .env file.</div>
+                        <label class="ssh-label" style="margin-top: 14px;">Remote .env File</label>
+                        <div id="db-env-scan-status" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 6px;">Enter the remote source path above to search for a .env file.</div>
                         <select class="ssh-select" id="db-env-select" style="display: none;"></select>
                     </div>
 
@@ -767,9 +395,9 @@
                 </div>
 
                 <!-- Main Action Button -->
-                <div style="flex-shrink: 0; border-top: 1px solid var(--border-glass); padding-top: 12px; width: 100%;">
-                    <button class="ssh-btn ssh-btn-primary" style="width: 100%; font-size: 13.5px; padding: 10px 20px;" onclick="plugin_view.start_database_transfer()">
-                        <i class="layui-icon layui-icon-release" style="margin-right: 8px;"></i> Execute Database Sync
+                <div class="ssh-actions">
+                    <button class="ssh-btn ssh-btn-primary" onclick="plugin_view.start_database_transfer()">
+                        Execute Database Sync
                     </button>
                 </div>
             </div>
@@ -782,23 +410,23 @@
                         <p class="section-desc" style="margin-bottom: 0;">Review audit records of folder sync tasks.</p>
                     </div>
                     <div>
-                        <button class="ssh-btn ssh-btn-danger" style="padding: 8px 16px; font-size: 12.5px;" onclick="plugin_view.clear_history()">
-                            <i class="layui-icon layui-icon-delete" style="margin-right: 6px;"></i> Wipe History
+                        <button class="ssh-btn ssh-btn-danger" onclick="plugin_view.clear_history()">
+                            Wipe History
                         </button>
                     </div>
                 </div>
 
-                <div style="flex-grow: 1; overflow-y: auto; background: rgba(0, 0, 0, 0.2); border-radius: 8px; border: 1px solid var(--border-glass);">
+                <div style="flex-grow: 1; overflow-y: auto;">
                     <table class="ssh-table">
                         <thead>
                             <tr>
-                                <th style="width: 15%;">Host Target</th>
-                                <th style="width: 25%;">Remote Directory</th>
-                                <th style="width: 25%;">Local Target</th>
-                                <th style="width: 12%;">Status</th>
-                                <th style="width: 15%;">Started At</th>
-                                <th style="width: 8%;">Duration</th>
-                                <th style="width: 10%;">Action</th>
+                                <th style="width: 16%;">Host Target</th>
+                                <th style="width: 19%;">Remote Directory</th>
+                                <th style="width: 19%;">Local Target</th>
+                                <th style="width: 13%;">Status</th>
+                                <th style="width: 14%;">Started At</th>
+                                <th style="width: 10%;">Duration</th>
+                                <th style="width: 9%;">Action</th>
                             </tr>
                         </thead>
                         <tbody id="history-table-body">
@@ -813,88 +441,88 @@
             </div>
 
             <!-- TAB 3: ABOUT -->
-            <div id="tab-about" class="tab-pane" style="display: none; height: 100%; overflow-y: auto; padding-right: 8px;">
+            <div id="tab-about" class="tab-pane" style="display: none; height: 100%; overflow-y: auto; padding: 2px 8px 2px 2px;">
                 <h2 class="section-title">About SSH Folder Sync</h2>
                 <p class="section-desc">Technical specification and information about the plug-in.</p>
 
-                <div style="line-height: 1.8; color: var(--text-secondary); font-size: 13.5px;">
+                <div>
                     <p style="margin-bottom: 16px;">This plugin implements a secure folder synchronizer that retrieves remote directories from SSH target nodes to the local file system. It provides real-time progress streaming, differential checks, and handles folder synchronizations efficiently.</p>
                     
-                    <h3 style="color: var(--text-primary); font-size: 15px; font-weight: 600; margin: 20px 0 10px 0;">Technical Features:</h3>
+                    <h3 style="color: #222; font-size: 14px; font-weight: 600; margin: 22px 0 8px;">Technical Features:</h3>
                     <ul style="list-style-type: disc; padding-left: 20px; margin-bottom: 20px; display: flex; flex-direction: column; gap: 8px;">
                         <li><strong>Asynchronous Threading:</strong> Employs non-blocking background runners. PHP delegates execution to an isolated Python script which monitors transfer natively.</li>
                         <li><strong>rsync Engine Optimization:</strong> Leverages the fast incremental rsync copy tool, compressing files over the SSH tunnel, preserving absolute permissions, and resuming failed downloads.</li>
                         <li><strong>aaPanel Host Integration:</strong> Scans `/www/server/panel/data` SQLite files recursively and handles password security decryption internally.</li>
                     </ul>
 
-                    <h3 style="color: var(--text-primary); font-size: 15px; font-weight: 600; margin: 20px 0 10px 0;">Compatibility requirements:</h3>
+                    <h3 style="color: #222; font-size: 14px; font-weight: 600; margin: 22px 0 8px;">Compatibility requirements:</h3>
                     <p>Designed for Linux distributions supported by aaPanel (Ubuntu, CentOS, Debian). Standard `rsync` must be installed on both local and target remote hosts (standard in most OS configurations).</p>
                 </div>
             </div>
 
-            <!-- Interactive High-Tech Monitoring Dashboard Overlay (Globally Shared) -->
+            <!-- Transfer progress, shared by both sync tabs -->
             <div class="transfer-panel" id="transfer-panel" style="display: none;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-                    <span style="font-weight: 700; font-size: 13.5px; color: var(--text-primary);">Sync Process Telemetry</span>
-                    <span class="status-badge running pulse-status" id="task-status-badge">
+                    <span style="font-size: 18px; font-weight: 600; color: #222;">Sync Process Telemetry</span>
+                    <span class="status-badge running" id="task-status-badge">
                         <i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> RUNNING
                     </span>
                 </div>
 
-                <div class="progress-bar-container" style="margin-bottom: 12px;">
+                <div class="progress-bar-container">
                     <div class="progress-bar-fill" id="task-progress-bar"></div>
                 </div>
 
-                <div class="dashboard-metrics" style="margin-bottom: 12px; gap: 12px;">
-                    <div class="metric-card" style="padding: 8px 12px;">
-                        <div class="metric-label" style="font-size: 10px;">Progress</div>
-                        <div class="metric-value" id="metric-progress" style="font-size: 14px;">0%</div>
+                <div class="dashboard-metrics">
+                    <div class="metric-card">
+                        <div class="metric-label">Progress</div>
+                        <div class="metric-value" id="metric-progress">0%</div>
                     </div>
-                    <div class="metric-card" style="padding: 8px 12px;">
-                        <div class="metric-label" style="font-size: 10px;">Speed</div>
-                        <div class="metric-value" id="metric-speed" style="font-size: 14px;">--</div>
+                    <div class="metric-card">
+                        <div class="metric-label">Speed</div>
+                        <div class="metric-value" id="metric-speed">--</div>
                     </div>
-                    <div class="metric-card" style="padding: 8px 12px;">
-                        <div class="metric-label" style="font-size: 10px;">ETA</div>
-                        <div class="metric-value" id="metric-eta" style="font-size: 14px;">--:--:--</div>
+                    <div class="metric-card">
+                        <div class="metric-label">ETA</div>
+                        <div class="metric-value" id="metric-eta">--:--:--</div>
                     </div>
-                    <div class="metric-card" style="padding: 8px 12px;">
-                        <div class="metric-label" style="font-size: 10px;">Status</div>
-                        <div class="metric-value" id="metric-status" style="font-size: 14px; color: var(--accent-warning);">Syncing</div>
+                    <div class="metric-card">
+                        <div class="metric-label">Status</div>
+                        <div class="metric-value" id="metric-status" style="color: var(--accent-warning);">Syncing</div>
                     </div>
                 </div>
 
                 <label class="ssh-label">Console Log</label>
-                <div class="terminal-console" id="terminal-console" style="flex-grow: 1; height: 230px; margin-bottom: 12px;">
+                <div class="terminal-console" id="terminal-console" style="flex: 1 0 200px; height: auto; margin-bottom: 12px;">
                     <div class="terminal-line system">Initialising secure SSH shell...</div>
                 </div>
 
                 <div id="post-migrate-box" style="display: none; margin-bottom: 12px;">
-                    <div id="chown-status" style="font-size: 11.5px; margin-bottom: 10px;"></div>
-                    <div id="laravel-box" style="display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 6px; background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.4); font-size: 12px; color: var(--text-primary);">
+                    <div id="chown-status" style="font-size: 13px; margin-bottom: 10px;"></div>
+                    <div id="laravel-box" class="ssh-note busy" style="display: none;">
                         <strong>Laravel application detected</strong>
-                        <div id="laravel-body" style="margin-top: 6px; opacity: 0.9;"></div>
+                        <div id="laravel-body" style="margin-top: 6px;"></div>
                     </div>
-                    <div id="symlink-reminder" style="display: none; margin-bottom: 12px; padding: 10px 12px; border-radius: 6px; background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.4); font-size: 12px; color: var(--text-primary);">
+                    <div id="symlink-reminder" class="ssh-note" style="display: none;">
                         <strong>&#9888; PHP symlink() function is disabled</strong>
-                        <div id="symlink-reminder-body" style="margin-top: 6px; opacity: 0.9;"></div>
+                        <div id="symlink-reminder-body" style="margin-top: 6px;"></div>
                     </div>
-                    <div id="symlink-autodelete-status" style="font-size: 11.5px; margin-bottom: 10px;"></div>
+                    <div id="symlink-autodelete-status" style="font-size: 13px; margin-bottom: 10px;"></div>
                     <div id="broken-links-box" style="display: none;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                             <label class="ssh-label" style="margin: 0;">Broken Symlinks Found In Migrated Folder</label>
-                            <button type="button" class="ssh-btn ssh-btn-secondary" id="delete-symlinks-btn" style="font-size: 11px; padding: 4px 10px;" onclick="plugin_view.delete_selected_symlinks()">Delete Selected</button>
+                            <button type="button" class="ssh-btn ssh-btn-secondary" id="delete-symlinks-btn" style="font-size: 12px; padding: 4px 10px;" onclick="plugin_view.delete_selected_symlinks()">Delete Selected</button>
                         </div>
-                        <div id="broken-links-list" style="max-height: 150px; overflow-y: auto; font-size: 11.5px; font-family: var(--font-mono); color: var(--text-secondary);"></div>
+                        <div id="broken-links-list" style="max-height: 150px; overflow-y: auto; font-size: 13px; font-family: var(--font-mono); color: var(--text-secondary);"></div>
                     </div>
                 </div>
 
                 <div style="display: flex; gap: 12px; justify-content: flex-end; flex-shrink: 0;">
                     <button class="ssh-btn ssh-btn-danger" id="cancel-task-btn" onclick="plugin_view.cancel_current_task()">
-                        <i class="layui-icon layui-icon-close" style="margin-right: 6px;"></i> Abort Sync
+                        Abort Sync
                     </button>
                     <button class="ssh-btn ssh-btn-secondary" id="close-panel-btn" style="display: none;" onclick="plugin_view.close_transfer_panel()">
-                        <i class="layui-icon layui-icon-close-fill" style="margin-right: 6px;"></i> Close
+                        Close
                     </button>
                 </div>
             </div>
@@ -917,7 +545,7 @@
     })();
 
     // Define active layouts inside the plugin window
-    $('.layui-layer-page').css({ 'width': '1050px' });
+    $('.layui-layer-page').css({ 'width': '760px' });
 
     /**
      * Send request to plugin
@@ -1305,7 +933,7 @@
                     $('#metric-speed').text('--');
                     $('#metric-eta').text('--:--:--');
                     $('#metric-status').text('Initializing...').css('color', 'var(--text-secondary)');
-                    $('#task-status-badge').attr('class', 'status-badge running pulse-status').html('<i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> RUNNING');
+                    $('#task-status-badge').attr('class', 'status-badge running').html('<i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> RUNNING');
                     $('#terminal-console').html('<div class="terminal-line system">Secure DB migrator daemon initiated. Spawn ID: ' + task_info.pid + '</div>');
 
                     $('#cancel-task-btn').show();
@@ -1562,7 +1190,7 @@
                     $('#metric-speed').text('--');
                     $('#metric-eta').text('--:--:--');
                     $('#metric-status').text('Initializing...').css('color', 'var(--text-secondary)');
-                    $('#task-status-badge').attr('class', 'status-badge running pulse-status').html('<i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> RUNNING');
+                    $('#task-status-badge').attr('class', 'status-badge running').html('<i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> RUNNING');
                     $('#terminal-console').html('<div class="terminal-line system">Secure background daemon initiated. Spawn ID: ' + task_info.pid + '</div>');
 
                     $('#cancel-task-btn').show();
@@ -1627,7 +1255,7 @@
                     if (rdata.task_status === 'success') {
                         clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Completed').css('color', 'var(--accent-success)');
-                        $('#task-status-badge').attr('class', 'status-badge success').html('<i class="layui-icon layui-icon-ok"></i> SUCCESS');
+                        $('#task-status-badge').attr('class', 'status-badge success').html('SUCCESS');
                         $('#cancel-task-btn').hide();
                         $('#close-panel-btn').show();
                         self.render_post_migrate(rdata);
@@ -1635,7 +1263,7 @@
                     } else if (rdata.task_status === 'error') {
                         clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Failed').css('color', 'var(--accent-danger)');
-                        $('#task-status-badge').attr('class', 'status-badge error').html('<i class="layui-icon layui-icon-close"></i> ERROR');
+                        $('#task-status-badge').attr('class', 'status-badge error').html('ERROR');
                         $('#cancel-task-btn').hide();
                         $('#close-panel-btn').show();
                         
@@ -1841,7 +1469,7 @@
                         layer.msg('Transfer successfully terminated.', { icon: 1 });
                         clearInterval(self.status_polling_timer);
                         $('#metric-status').text('Cancelled').css('color', 'var(--accent-danger)');
-                        $('#task-status-badge').attr('class', 'status-badge error').html('<i class="layui-icon layui-icon-close"></i> CANCELLED');
+                        $('#task-status-badge').attr('class', 'status-badge error').html('CANCELLED');
                         $('#cancel-task-btn').hide();
                         $('#close-panel-btn').show();
                     } else {
@@ -1897,17 +1525,17 @@
 
                     var status_html = '';
                     if (item.status === 'success') {
-                        status_html = '<span class="status-badge success"><i class="layui-icon layui-icon-ok"></i> Success</span>';
+                        status_html = '<span class="status-badge success">Success</span>';
                     } else if (item.status === 'running') {
-                        status_html = '<span class="status-badge running pulse-status"><i class="layui-icon layui-icon-loading-1 layui-anim layui-anim-rotate layui-anim-loop"></i> Syncing</span>';
+                        status_html = '<span class="status-badge running">Syncing</span>';
                     } else {
-                        status_html = '<span class="status-badge error"><i class="layui-icon layui-icon-close"></i> ' + (item.status.toUpperCase()) + '</span>';
+                        status_html = '<span class="status-badge error">' + (item.status.toUpperCase()) + '</span>';
                     }
 
-                    var action_btn = '<button class="ssh-btn ssh-btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="plugin_view.view_history_log(\'' + item.task_id + '\')"><i class="layui-icon layui-icon-file"></i> Logs</button>';
+                    var action_btn = '<button class="ssh-btn ssh-btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="plugin_view.view_history_log(\'' + item.task_id + '\')">Logs</button>';
 
                     html += '<tr>';
-                    html += '<td class="path-cell" style="font-family: var(--font-mono); font-size: 12px; color: #fca5a5;" title="' + item.host + '">' + item.host + '</td>';
+                    html += '<td class="path-cell" style="font-family: var(--font-mono); font-size: 12px;" title="' + item.host + '">' + item.host + '</td>';
                     html += '<td class="path-cell" style="font-size: 12.5px;" title="' + item.remote_dir + '">' + item.remote_dir + '</td>';
                     html += '<td class="path-cell" style="font-size: 12.5px; color: var(--text-secondary);" title="' + item.local_dir + '">' + item.local_dir + '</td>';
                     html += '<td>' + status_html + '</td>';
@@ -1964,8 +1592,8 @@
                     title: 'Transfer Logs - Task #' + task_id,
                     area: ['750px', '400px'],
                     shadeClose: true,
-                    content: '<div style="background:#090d16; padding: 20px; height: 100%; box-sizing: border-box;">' +
-                             '<div class="terminal-console" style="height: 310px; overflow-y:auto; border-color: rgba(255,255,255,0.06);">' + terminal_html + '</div>' +
+                    content: '<div style="padding: 20px; height: 100%; box-sizing: border-box;">' +
+                             '<div class="terminal-console" style="height: 100%;">' + terminal_html + '</div>' +
                              '</div>'
                 });
             });
