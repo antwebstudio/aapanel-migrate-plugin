@@ -20,6 +20,7 @@ from panel_api import PANEL_PATH, PanelError
 REMOTE_PANEL = os.environ.get("MIGRATE_REMOTE_PANEL", "/www/server/panel")
 SETUP = os.path.dirname(PANEL_PATH)
 WEB_ROOT = os.environ.get("AAPANEL_WEB_ROOT", "/www/wwwroot")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 DOMAIN = re.compile(r"(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]")
 KINDS = {"aapanel": "aaPanel", "cpanel": "cPanel", "server": "Web server", "folder": "Folder"}
 # Names that cPanel adds to every website for its own services
@@ -79,7 +80,8 @@ for s in rows("sites"):
         site["key"] = read("%s/vhost/cert/%s/privkey.pem" % (P, name))
     sites.append(site)
 databases = [{k: d.get(k) for k in ("name", "username", "password", "pid", "type")} for d in rows("databases")]
-print("@@json" + json.dumps({"sites": sites, "databases": databases}))
+root = (rows("config") or [{}])[0].get("mysql_root") or ""
+print("@@json" + json.dumps({"sites": sites, "databases": databases, "mysql_root": root}))
 '''
 
 # Runs on any other server, also as a user that is not root
@@ -91,22 +93,72 @@ cat /etc/userdatadomains 2>/dev/null
 echo '@@nginx'
 nginx -T 2>/dev/null || cat /etc/nginx/nginx.conf /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null
 echo '@@apache'
-cat /etc/apache2/sites-enabled/* /etc/httpd/conf/httpd.conf /etc/httpd/conf.d/*.conf /usr/local/apache2/conf/httpd.conf 2>/dev/null
+cat /etc/apache2/sites-enabled/* /etc/httpd/conf/httpd.conf /etc/httpd/conf.d/*.conf /usr/local/apache2/conf/httpd.conf \
+    /usr/local/directadmin/data/users/*/httpd.conf 2>/dev/null
 true
 '''
 
-# Looks into the folders of the websites: look <number> <folder>
+# Looks into the folders of a website: look <number> <web root> <folder>
+# The web root is often a link, such as public_html -> current/public with current -> releases/12. So this follows the
+# links one by one, and looks in the folder where they end and in the one above that.
 PROBE_SCRIPT = r'''
-look() {
-    [ -d "$2" ] || return 0
-    printf '%s\tdir\t%s\n' "$1" "$2"
-    [ -f "$2/artisan" ] && printf '%s\tartisan\t%s\n' "$1" "$2"
+say() { printf '%s\t' "$n" "$@"; echo; }
+real() {
+    p=$1
+    while [ -n "$p" ] && [ "$p" != / ] && [ "$p" != . ]; do say real "$p" "$(readlink -f "$p")"; p=$(dirname "$p"); done
+}
+inside() {
+    [ -d "$1" ] || return 0
+    for f in artisan spark bin/console composer.json index.php; do [ -f "$1/$f" ] && say has "$1" "$f"; done
     for f in .env wp-config.php; do
-        [ -f "$2/$f" ] && printf '%s\t%s\t%s\t%s\n' "$1" "$f" "$2/$f" "$(base64 < "$2/$f" | tr -d '\n')"
+        [ -r "$1/$f" ] && [ -f "$1/$f" ] && say file "$1" "$f" "$(readlink -f "$1/$f")" "$(base64 < "$1/$f" | tr -d '\n')"
     done
+    for f in "$1"/* "$1"/.[!.]*; do [ -L "$f" ] && [ -e "$f" ] && say link "$1" "$(readlink -f "$f")"; done
     return 0
 }
+look() {
+    n=$1
+    real "$2"; [ "$2" = "$3" ] || real "$3"
+    end=$(readlink -f "$2")
+    [ -d "$end" ] && [ -x "$end" ] || return 0
+    say end "$end"
+    l=$2; i=0
+    while [ -L "$l" ] && [ $i -lt 8 ]; do
+        t=$(readlink "$l"); i=$((i+1))
+        case $t in /*) l=$t ;; *) l=$(dirname "$l")/$t ;; esac
+        case $l in *..*) l=$(readlink -f "$(dirname "$l")")/$(basename "$l") ;; esac
+        say step "$l"; real "$l"
+    done
+    inside "$end"; inside "$(dirname "$end")"
+}
 '''
+
+# Shell code to sign in to MySQL as an administrator, as the usual servers allow it for root
+ADMIN_SIGN_INS = [
+    "set --",  # ~/.my.cnf, or the root user of the system itself
+    "f=/etc/mysql/debian.cnf; [ -r $f ] || exit 1; set -- --defaults-file=$f",
+    "f=/usr/local/directadmin/conf/my.cnf; [ -r $f ] || exit 1; set -- --defaults-file=$f",
+    "f=/usr/local/directadmin/conf/mysql.conf; [ -r $f ] || exit 1; MYSQL_PWD=$(sed -n 's/^passwd=//p' $f); "
+    "export MYSQL_PWD; set -- -u \"$(sed -n 's/^user=//p' $f)\"",
+    "f=/etc/psa/.psa.shadow; [ -r $f ] || exit 1; MYSQL_PWD=$(cat $f); export MYSQL_PWD; set -- -u admin",
+]
+DATABASES_SCRIPT = r'''
+for client in mysql mariadb /www/server/mysql/bin/mysql /usr/local/mysql/bin/mysql none; do
+    command -v "$client" >/dev/null 2>&1 && break
+done
+list() {
+    n=$1; shift
+    admin=$("$client" "$@" --connect-timeout=10 -N -B -e "SELECT 'admin' FROM mysql.user LIMIT 1" 2>/dev/null)
+    "$client" "$@" --connect-timeout=10 -N -B -e "SHOW DATABASES" 2>/dev/null |
+        while IFS= read -r name; do printf '%s\t%s\t%s\n' "$n" "$admin" "$name"; done
+}
+'''
+SYSTEM_DATABASES = ("information_schema", "performance_schema", "mysql", "sys")
+
+# Folders with much more in them than one website, such as mail and keys, and folders for several websites
+HOMES = r"/|/(root|home\d*|www|var|srv|usr|opt|data|mnt|media|etc|tmp)|/home\d*/[^/]+|/www/wwwroot"
+SHARED_FOLDERS = HOMES + (r"|/home\d*/[^/]+/(domains|web|www|sites|apps|webapps|htdocs)|/usr/(local|share)"
+                          r"|/var/www(/(vhosts|html|sites|clients))?|/(srv|opt|data|mnt)/(www|wwwroot|http|sites|web|apps)")
 
 
 # -- finding websites -----------------------------------------------------------
@@ -122,8 +174,8 @@ def sign_in(config):
         raise PanelError("Choose a server first.")
 
 
-def remote(config, command):
-    ok, out, err = core.run_remote_ssh_command(config, command)
+def remote(config, command, script=None):
+    ok, out, err = core.run_remote_ssh_command(config, command, script=script)
     if not ok:
         raise PanelError("The other server did not answer as expected: %s" % (err.strip()[-300:] or "unknown error"))
     return out
@@ -241,23 +293,31 @@ def _merge(found):
         site["domains"] += [d for d in _clean_domains(item["domains"]) if d not in site["domains"]]
         site["php"] = site["php"] or item["php"]
     for site in sites.values():
-        plain = [d for d in site["domains"] if not d.startswith("*.")]
-        # example.com is a better name for the website than www.example.com
-        site["name"] = next((d for d in plain if "www." + d in plain), plain[0] if plain else "")
+        site["name"] = _site_name(site["domains"])
     return list(sites.values())
 
 
-def _run_script(config, interpreter, script):
-    return remote(config, "echo %s | base64 -d | %s" % (base64.b64encode(script.encode()).decode(), interpreter))
+def _site_name(domains):
+    plain = [d for d in domains if not d.startswith("*.")]
+    # example.com is a better name for the website than www.example.com
+    return next((d for d in plain if "www." + d in plain), plain[0] if plain else "")
+
+
+def _run_shell(config, script):
+    return remote(config, "sh", core.shell_script(script))
 
 
 def _aapanel(config, want):
     python = shlex.quote(REMOTE_PANEL + "/pyenv/bin/python")
     argument = shlex.quote(json.dumps([REMOTE_PANEL, want]))
-    out = _run_script(config, "$(command -v %s || command -v python3) - %s" % (python, argument), AAPANEL_SCRIPT)
+    out = remote(config, "$(command -v %s || command -v python3) - %s" % (python, argument), AAPANEL_SCRIPT)
     if "@@json" not in out:
         raise PanelError("Sign in to the other server as root. Only root can read the websites of aaPanel.")
     data = json.loads(out.rsplit("@@json", 1)[1])
+    databases = [{"host": "127.0.0.1", "port": "3306", "name": d["name"], "user": d["username"], "password": d["password"],
+                  "driver": "mysql", "pid": d.get("pid")} for d in data["databases"]
+                 if (d.get("type") or "MySQL").lower() == "mysql" and d["password"]
+                 and not str(d["password"]).startswith("BT-0x:")]
     sites = []
     for row in data["sites"]:
         path = os.path.normpath(row.get("path") or "/")
@@ -278,108 +338,239 @@ def _aapanel(config, want):
             site["problem"] = "%s projects are not supported" % row["project_type"]
         elif not re.fullmatch(r"\w[\w-]*(\.\w[\w-]*)*", row["name"]):  # It becomes the name of files here.
             site["problem"] = "The name of this website cannot be used here"
-        site["linked"] = [{"host": "127.0.0.1", "port": "3306", "name": d["name"], "user": d["username"],
-                           "password": d["password"] or "", "driver": "mysql"} for d in data["databases"]
-                          if d.get("pid") == row["id"] and (d.get("type") or "MySQL").lower() == "mysql"
-                          and not str(d["password"]).startswith("BT-0x:")]
+        site["linked"] = [d for d in databases if d["pid"] == row["id"]]
         sites.append(site)
-    return sites
+    admin = "MYSQL_PWD=%s; export MYSQL_PWD; set -- -u root" % shlex.quote(data["mysql_root"]) if data["mysql_root"] else ""
+    return sites, databases, admin
 
 
 def _folder(config, folder):
     folder = "/" + folder.strip().strip("/")
     script = ("cd %s || exit 1; for d in */; do d=${d%%/}; [ -d \"$d\" ] || continue; r=$d; "
-              "for s in public public_html httpdocs htdocs web; do if [ -f \"$d/$s/index.php\" ] || "
+              "for s in public_html current/public public httpdocs htdocs web; do if [ -f \"$d/$s/index.php\" ] || "
               "[ -f \"$d/$s/index.html\" ]; then r=$d/$s; break; fi; done; "
               "printf '%%s\\t%%s\\n' \"$d\" \"$r\"; done" % shlex.quote(folder))
     found = []
-    for line in remote(config, script).splitlines():
+    for line in _run_shell(config, script).splitlines():
         name, _, docroot = line.partition("\t")
         found.append({"domains": [name], "docroot": os.path.join(folder, docroot), "php": ""})
     return found
 
 
 def discover(config, want=()):
-    """(kind, websites) of the other server. Private details only come with the websites in `want`."""
+    """(kind, websites, databases) of the other server. Private details only come with the websites in `want`."""
     folder = (config.get("folder") or "").strip()
+    known, admin = [], ""
+    aapanel = remote(config, "[ -d %s ] && echo yes || echo no" % shlex.quote(REMOTE_PANEL + "/class")).strip() == "yes"
     if folder:
         kind, sites = "folder", _merge(_folder(config, folder))
-    elif remote(config, "[ -d %s ] && echo yes || echo no" % shlex.quote(REMOTE_PANEL + "/class")).strip() == "yes":
-        kind, sites = "aapanel", _aapanel(config, list(want))
+        if aapanel:
+            try:
+                _, known, admin = _aapanel(config, [])
+            except PanelError:
+                pass  # Not signed in as root. The websites in the folder can still be migrated.
+    elif aapanel:
+        kind = "aapanel"
+        sites, known, admin = _aapanel(config, list(want))
     else:
-        out = _run_script(config, "sh", SERVER_SCRIPT)
+        out = _run_shell(config, SERVER_SCRIPT)
         parts = dict(re.findall(r"(?s)@@(\w+)\n(.*?)(?=@@(?:userdata|nginx|apache)\n|\Z)", out))
         found = cpanel_sites(parts.get("cpanel", ""), parts.get("userdata", ""))
         kind = "cpanel" if found else "server"
         sites = _merge(found or nginx_sites(parts.get("nginx", "")) + apache_sites(parts.get("apache", "")))
-    _probe(config, kind, sites)
-    # A website inside the folder of another one is not part of it.
-    for site in sites:
-        site["exclude"] = sorted("/" + os.path.relpath(o["path"], site["path"]) for o in sites
-                                 if o["path"].startswith(site["path"].rstrip("/") + "/"))
-    return kind, sorted(sites, key=lambda s: s["name"] or s["path"])
+    sites = _look_inside(config, kind, sites)
+    databases = _databases(config, sites, known, admin)
+    return kind, sorted(sites, key=lambda s: s["name"] or s["path"]), databases
 
 
-def _probe(config, kind, sites):
-    calls = []
-    for number, site in enumerate(sites):
-        parent = os.path.dirname(site["docroot"])
-        folders = [site["path"], parent, site["docroot"]]
-        if kind == "aapanel" and not (parent + "/").startswith(site["path"].rstrip("/") + "/"):
-            folders.remove(parent)
-        for folder in dict.fromkeys(folders):
-            calls.append("look %d %s" % (number, shlex.quote(folder)))
-    out = _run_script(config, "sh", PROBE_SCRIPT + "\n".join(calls) + "\ntrue\n") if calls else ""
-    seen = {}
+def _databases(config, sites, known, admin):
+    """Every MySQL database of the other server that we can read, with the best way to sign in."""
+    known = [d for s in sites for d in s["databases"]] + known
+    users = {(d["user"], d["password"]): d for d in known if d["user"] and d["host"] in LOCAL_HOSTS}
+    sign_ins = ([admin] if admin else []) + ADMIN_SIGN_INS + [core.db_sign_in(d) for d in users.values()]
+    script = DATABASES_SCRIPT + "\n".join("try%d() {\n%s\nlist %d \"$@\"\n}\n(try%d)" % (i, code, i, i)
+                                         for i, code in enumerate(sign_ins))
+    found = {}
+    for line in _run_shell(config, script + "\ntrue\n").splitlines():
+        number, is_admin, name = (line.split("\t") + ["", ""])[:3]
+        if number.isdigit() and name and name.lower() not in SYSTEM_DATABASES:
+            if name not in found or is_admin and not found[name]["is_admin"]:
+                found[name] = {"name": name, "admin": sign_ins[int(number)], "is_admin": bool(is_admin)}
+    for name, item in found.items():
+        account = next((d for d in known if d["name"] == name and d["host"] in LOCAL_HOSTS), {})
+        item.update(host="127.0.0.1", port="3306", user=account.get("user", ""), password=account.get("password", ""),
+                    site=next((s["name"] for s in sites if any(d["name"] == name for d in s["databases"])), ""))
+    for db in known:
+        if db["host"] in LOCAL_HOSTS and found.get(db["name"], {}).get("is_admin"):
+            db["admin"] = found[db["name"]]["admin"]
+    return sorted(found.values(), key=lambda d: d["name"])
+
+
+def _look_inside(config, kind, sites):
+    """Finds out which folder has the whole website in it, and which database it uses."""
+    calls = ["look %d %s %s" % (i, shlex.quote(s["docroot"]), shlex.quote(s["path"])) for i, s in enumerate(sites)]
+    out = _run_shell(config, PROBE_SCRIPT + "\n".join(calls) + "\ntrue\n") if calls else ""
+    facts = [{"real": {}, "end": "", "step": [], "has": set(), "file": [], "link": []} for _ in sites]
     for line in out.splitlines():
-        parts = line.split("\t")
-        if len(parts) > 2:
-            seen.setdefault(int(parts[0]), []).append(parts[1:])
+        parts = line.rstrip("\t").split("\t")
+        if len(parts) < 3 or not parts[0].isdigit() or int(parts[0]) >= len(sites):
+            continue
+        fact, what, rest = facts[int(parts[0])], parts[1], parts[2:]
+        if what == "real" and len(rest) == 2:
+            fact["real"][rest[0]] = rest[1]
+        elif what == "has" and len(rest) == 2:
+            fact["has"].add((rest[0], rest[1]))
+        elif what == "file" and len(rest) == 4:
+            fact["file"].append(rest)
+        elif what == "end":
+            fact["end"] = rest[0]
+        elif what == "step":
+            fact["step"].append(rest[0])
+        elif what == "link" and len(rest) == 2:
+            fact["link"].append(rest)
 
-    for number, site in enumerate(sites):
-        entries = seen.get(number, [])
-        parent = os.path.dirname(site["docroot"])
-        artisan = [e[1] for e in entries if e[0] == "artisan"]
-        if kind != "aapanel" and parent in artisan:
-            if re.fullmatch(r"/|/root|/(home\d*|var|srv|usr)/[^/]+", parent):
-                # The folder also has mail and keys in it, so it must not become a website folder.
-                site["problem"] = "The app is directly in %s. Use Folder Sync for it" % parent
-            else:
-                site["path"] = parent
-        inside = site["path"].rstrip("/") + "/"
-        site["run"] = "/" + os.path.relpath(site["docroot"], site["path"]) if site["docroot"] != site["path"] else "/"
-        site["app"] = "laravel" if any((a + "/").startswith(inside) for a in artisan) else ""
-        site["config"] = None
-        for name, path, content in (e for e in entries if len(e) == 3 and e[1].startswith(inside)):
-            text = base64.b64decode(content).decode("utf-8", "replace")
-            kind_of_file = "env" if name == ".env" else "wp_config"
-            db = (core.db_from_env if name == ".env" else core.db_from_wp_config)(text)
-            if name == "wp-config.php":
-                site["app"] = site["app"] or "wordpress"
-            if name == ".env" and not site.get("name"):
-                url = core.parse_env(text).get("APP_URL", "")
-                site["domains"] = _clean_domains([re.sub(r"^https?://|[:/].*$", "", url)])
-                site["name"] = site["domains"][0] if site["domains"] else ""
-            if db["name"] and not site["config"]:
-                site["config"] = {"kind": kind_of_file, "file": path[len(inside):], "db": db}
-        if not any(e[0] == "dir" and e[1] == site["docroot"] for e in entries):
-            site.setdefault("problem", "The folder %s cannot be read" % site["docroot"])
-        elif not site["name"]:
-            site.setdefault("problem", "No domain name was found for this folder")
-        databases = list(site.pop("linked", []))
-        db = (site["config"] or {}).get("db")
-        if db and db["driver"] in ("mysql", "mariadb") and db["user"]:
-            # The settings of the website itself are the best proof of which database it uses.
-            databases = [db] + [d for d in databases if d["name"] != db["name"]]
-        elif db and db["driver"] not in ("mysql", "mariadb", "sqlite"):
-            site["other_db"] = db["driver"]
-        site["databases"] = databases
+    result, by_end = [], {}
+    for site, fact in zip(sites, facts):
+        same = by_end.get(fact["end"]) if fact["end"] and kind != "aapanel" else None
+        if same:  # Two names for one folder, such as private_html -> public_html
+            same["domains"] += [d for d in site["domains"] if d not in same["domains"]]
+            same["name"] = _site_name(same["domains"])
+            same["php"] = same["php"] or site["php"]
+            continue
+        site["fact"] = fact
+        by_end[fact["end"]] = site
+        result.append(site)
+    names = {}
+    for site in result:
+        _read_settings(site)
+        _choose_folder(site, kind, result)
+        names.setdefault(site["name"], []).append(site)
+    if kind != "aapanel":  # The same name for HTTP and HTTPS with different folders: the one that works
+        result = [s for s in result if not s["name"] or s is next((x for x in names[s["name"]] if not x.get("problem")),
+                                                                 names[s["name"]][0])]
+    for site in result:
+        _exclude_others(site, result)
+    for site in result:
+        site.pop("fact")
+    return result
+
+
+def _inside(path, folder):
+    return (path + "/").startswith(folder.rstrip("/") + "/")
+
+
+def _logical(site, path):
+    """The path as the website itself would name it, when a folder above it is a link."""
+    real = site["fact"]["real"]
+    for start in [site["docroot"]] + [os.path.normpath(s) for s in site["fact"]["step"]]:
+        folder = os.path.dirname(start)
+        while folder not in ("/", ""):
+            if real.get(folder) and _inside(path, real[folder]):
+                return os.path.normpath(folder + path[len(real[folder].rstrip("/")):])
+            folder = os.path.dirname(folder)
+    return path
+
+
+def _choose_folder(site, kind, sites):
+    """Sets path, the folder to copy, and run, the web root inside it."""
+    fact = site["fact"]
+    docroot, end = site["docroot"], fact["end"]
+    site["run"], site["app_run"], site["needs"] = "/", "", [docroot]
+    if not end:
+        site.setdefault("problem", "The folder %s cannot be read" % docroot)
+        return
+    if not site["name"]:
+        site.setdefault("problem", "No domain name was found for this folder")
+    above = os.path.dirname(end)
+
+    def has(folder, *names):
+        return any((folder, n) in fact["has"] or any(f[0] == folder and f[1] == n for f in fact["file"]) for n in names)
+    # The program is often one folder above the web root.
+    app = end
+    certain = has(above, "artisan", "spark", "bin/console")
+    likely = has(above, ".env", "composer.json", "wp-config.php") and not has(end, ".env", "wp-config.php", "artisan") and (
+        not any(above in (s["fact"]["end"], os.path.dirname(s["fact"]["end"])) for s in sites if s is not site))
+    names = (above, _logical(site, above))
+    if (certain or likely) and any(re.fullmatch(HOMES, n) for n in names):
+        if certain or has(above, ".env"):
+            # That folder also has mail and keys in it, so it must not become a website folder.
+            site.setdefault("problem", "The app is directly in %s. Use Folder Sync for it" % above)
+    elif certain or likely and not any(re.fullmatch(SHARED_FOLDERS, n) for n in names):
+        app = above
+
+    app_path, end_path = _logical(site, app), _logical(site, end)
+    needs = [app_path, end_path] + ([site["path"]] if kind == "aapanel" else [])
+
+    def fits(folder):
+        others = {s["docroot"] for s in sites if s is not site and _inside(s["docroot"], folder)
+                  and not _inside(s["docroot"], app_path) and not _inside(s["docroot"], docroot)}
+        return folder == app_path or folder == site["path"] and kind == "aapanel" or (
+            not re.fullmatch(SHARED_FOLDERS, folder) and len(others) < 3)
+    for start in [docroot] + [os.path.normpath(s) for s in fact["step"]] + [end_path]:
+        path = os.path.commonpath([start] + needs)
+        if fits(path):
+            break
+    else:
+        start, path = end_path, app_path
+    # Links to settings and uploads, such as .env -> ../../shared/.env, only work when their target comes along.
+    for target in (_logical(site, link[1]) for link in fact["link"] if link[0] in (app, end)):
+        wider = os.path.commonpath([path, target])
+        if fits(wider):
+            path = wider
+            needs.append(target)
+    site["path"], site["needs"] = path, needs + [start]
+    site["real_path"] = next((real for logical, real in fact["real"].items() if logical == path), path)
+    site["run"] = "/" + os.path.relpath(start, path) if start != path else "/"
+    if site["app"] == "laravel" and _inside(app_path, path):
+        site["app_run"] = os.path.relpath(app_path, path)
+    if site["config"]:
+        config = site["config"]
+        place = os.path.join(_logical(site, config["folder"]), config["name"])
+        config["file"] = os.path.relpath(place, path) if _inside(place, path) else ""
+
+
+def _exclude_others(site, sites):
+    """A website inside the folder of another one is not part of it."""
+    site["exclude"] = sorted({"/" + os.path.relpath(o["path"], site["path"]) for o in sites
+                              if o["path"] != site["path"] and _inside(o["path"], site["path"])
+                              and not any(_inside(need, o["path"]) for need in site["needs"])})
+
+
+def _read_settings(site):
+    fact = site["fact"]
+    end, above = fact["end"], os.path.dirname(fact["end"])
+    site["app"] = "laravel" if (above, "artisan") in fact["has"] or (end, "artisan") in fact["has"] else ""
+    site["config"] = None
+    order = [(above, ".env"), (end, ".env"), (end, "wp-config.php"), (above, "wp-config.php")]
+    for folder, name, real, content in sorted((f for f in fact["file"] if (f[0], f[1]) in order),
+                                              key=lambda f: order.index((f[0], f[1]))):
+        text = base64.b64decode(content).decode("utf-8", "surrogateescape")
+        if name == "wp-config.php":
+            site["app"] = site["app"] or "wordpress"
+        elif not site.get("name"):
+            url = core.parse_env(text).get("APP_URL", "")
+            site["domains"] = _clean_domains([re.sub(r"^https?://|[:/].*$", "", url)])
+            site["name"] = site["domains"][0] if site["domains"] else ""
+        db = (core.db_from_env if name == ".env" else core.db_from_wp_config)(text)
+        if db["name"] and not site["config"]:
+            site["config"] = {"kind": "env" if name == ".env" else "wp_config", "folder": folder, "name": name,
+                              "real": real, "text": text, "db": db}
+    databases = list(site.pop("linked", []))
+    db = (site["config"] or {}).get("db")
+    if db and db["driver"] in ("mysql", "mariadb") and db["user"]:
+        # The settings of the website itself are the best proof of which database it uses.
+        databases = [db] + [d for d in databases if d["name"] != db["name"]]
+    elif db and db["driver"] not in ("mysql", "mariadb", "sqlite"):
+        site["other_db"] = db["driver"]
+    site["databases"] = databases
+    site["no_database"] = not databases and not (db and db["driver"] == "sqlite") and not site.get("other_db") and (
+        (end, "index.php") in fact["has"])
 
 
 def scan_websites(config):
     try:
         sign_in(config)
-        kind, sites = discover(config)
+        kind, sites, databases = discover(config)
         here = {s["name"]: s["path"] for s in core.read_local_sites()}
         try:
             local_dbs = core.local_databases()
@@ -392,8 +583,10 @@ def scan_websites(config):
         "name": s["name"], "domains": s["domains"], "path": s["path"], "app": s["app"], "php": s["php"],
         "running": s.get("running", True), "ssl": s.get("ssl", False), "problem": s.get("problem", ""),
         "here": s["name"] in here, "other_db": s.get("other_db", ""),
+        "no_database": s["no_database"],
         "databases": [{"name": d["name"], "here": bool(local_dbs.get(d["name"]))} for d in s["databases"]],
-    } for s in sites]})
+    } for s in sites], "databases": [{"name": d["name"], "site": d["site"], "here": bool(local_dbs.get(d["name"]))}
+                                     for d in databases], "all_databases": any(d["is_admin"] for d in databases)})
 
 
 # -- migrating ------------------------------------------------------------------
@@ -434,15 +627,19 @@ class Job:
 
 def copy_websites(config):
     names = [n for n in str(config.get("sites") or "").split(",") if n]
-    job = Job(config, names)
-    job.log("Migration of %d website(s) started at %s" % (len(names), time.strftime("%Y-%m-%d %H:%M:%S")))
+    others = config.get("other_databases") or []
+    others = [str(n) for n in (json.loads(others) if isinstance(others, str) else others)]
+    job = Job(config, names + (["Databases"] if others else []))
+    job.log("Migration of %d website(s)%s started at %s" % (
+        len(names), " and %d database(s)" % len(others) if others else "", time.strftime("%Y-%m-%d %H:%M:%S")))
     job.save()
     try:
         sign_in(config)
-        kind, found = discover(config, want=names)
+        kind, found, databases = discover(config, want=names)
         job.log("The other server: %s, %s" % (config["host"], KINDS[kind]))
         found = {s["name"]: s for s in found}
-        state = {"kind": kind, "copied": {}, "before": core.local_databases() if _on(config, "databases") else {}}
+        state = {"kind": kind, "copied": {}, "tried": set(),
+                 "before": core.local_databases() if _on(config, "databases") or others else {}}
     except (PanelError, RuntimeError, ValueError) as e:
         job.log("Error: %s" % e)
         for item in job.sites:
@@ -453,14 +650,17 @@ def copy_websites(config):
     for number, item in enumerate(job.sites):
         job.log("\n========== %s ==========" % item["name"])
         item["state"] = "running"
-        job.progress = int(100.0 * number / len(names))
+        job.progress = int(100.0 * number / len(job.sites))
         try:
-            site = found.get(item["name"])
-            if not site:
-                raise PanelError("The website is no longer on the other server.")
-            if site.get("problem"):
-                raise PanelError(site["problem"] + ".")
-            _migrate(config, job, item, site, state, number)
+            if number == len(names):
+                _migrate_databases(config, job, item, databases, others, state)
+            else:
+                site = found.get(item["name"])
+                if not site:
+                    raise PanelError("The website is no longer on the other server.")
+                if site.get("problem"):
+                    raise PanelError(site["problem"] + ".")
+                _migrate(config, job, item, site, state, number)
             item["state"] = "warning" if item["notes"] else "done"
         except (PanelError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as e:
             item["state"] = "failed"
@@ -474,12 +674,47 @@ def copy_websites(config):
         item["step"] = ""
         job.save()
 
-    failed = sum(1 for item in job.sites if item["state"] == "failed")
+    failed = sum(1 for item in job.sites[:len(names)] if item["state"] == "failed")
     job.progress, job.speed, job.eta = 100, "", ""
     message = "%d of %d websites could not be migrated." % (failed, len(names)) if failed else ""
-    job.log("\n" + (message or "All websites are migrated."))
-    job.save("error" if failed else "success", message)
-    core.print_result(not failed, message or "Websites migrated.")
+    if others and job.sites[-1]["state"] == "failed":
+        message = (message + " Some databases could not be copied.").strip()
+    job.log("\n" + (message or "Finished."))
+    job.save("error" if message else "success", message)
+    core.print_result(not message, message or "Finished.")
+
+
+def _migrate_databases(config, job, item, databases, names, state):
+    """The databases that did not come with one of the websites."""
+    found = {d["name"]: d for d in databases}
+    todo = [n for n in names if n not in state["tried"]]
+    skipped, errors = [], []
+    for number, name in enumerate(todo):
+        if name not in found:
+            errors.append("The database %s was not found on the other server." % name)
+        elif state["before"].get(name) and not _on(config, "replace_databases"):
+            skipped.append(name)
+        else:
+            job.step(item, "Copying database %s (%d of %d)" % (name, number + 1, len(todo)))
+            _copy_database(config, job, found[name], state, errors)
+    if skipped:
+        job.note(item, "Not copied, because they already exist here: %s." % ", ".join(skipped))
+    if errors:
+        raise PanelError(" ".join(errors))
+
+
+def _copy_database(config, job, db, state, errors, site_id=0):
+    """The (user, password) for the copy, or None after adding the reason to errors."""
+    state["tried"].add(db["name"])
+    try:
+        state["copied"][db["name"]] = core.copy_database(config, db, job.log, site_id=site_id)
+        return state["copied"][db["name"]]
+    except RuntimeError as e:
+        if db["name"] not in state["before"]:  # Half a database would be in the way of the next try.
+            core.run_local_mysql_query("DROP DATABASE IF EXISTS " + core.sql_name(db["name"]), core.get_local_mysql_root())
+        errors.append(str(e))
+        job.log("Error: %s" % e)
+        return None
 
 
 def _on(config, name):
@@ -491,6 +726,8 @@ def _migrate(config, job, item, site, state, number):
     if _on(config, "files"):
         if local:
             job.log("The website already exists here, in %s." % local["path"])
+            if not _rewrite_rules(site["name"]).strip():
+                _rewrite(job, item, site)
         else:
             path = _local_path(site, state["kind"])
             if os.path.lexists(path) and (not os.path.isdir(path) or os.listdir(path)):
@@ -501,35 +738,34 @@ def _migrate(config, job, item, site, state, number):
             local = _create(job, item, site, path, state["kind"])
         job.step(item, "Copying files")
         _copy_files(config, job, item, site, local["path"], number)
+        _repair_links(job, site, os.path.normpath(local["path"]))
 
     changes, errors = {}, []
     if _on(config, "databases"):
         if site.get("other_db"):
             job.note(item, "The %s database was not copied. Only MySQL and MariaDB are supported." % site["other_db"])
+        elif site.get("no_database"):
+            job.note(item, "No database was copied, because no database settings were found for this website.")
         for db in site["databases"]:
             account = state["copied"].get(db["name"])
             if account is None:
                 if state["before"].get(db["name"]) and not _on(config, "replace_databases"):
                     job.note(item, "The database %s was not copied, because it already exists here." % db["name"])
-                    continue
-                job.step(item, "Copying database %s" % db["name"])
-                try:
-                    account = core.copy_database(config, db, job.log, site_id=(local or {}).get("id") or 0)
-                except RuntimeError as e:
-                    if db["name"] not in state["before"]:  # Half a database would be in the way of the next try.
-                        core.run_local_mysql_query("DROP DATABASE IF EXISTS " + core.sql_name(db["name"]),
-                                                   core.get_local_mysql_root())
+                    state["tried"].add(db["name"])
+                    # The settings that came with the files have the user and password of the other server.
+                    account = core.existing_db_account(db["name"]) if _on(config, "files") else None
+                else:
+                    job.step(item, "Copying database %s" % db["name"])
                     # The files still have to be finished, and the other databases can be fine.
-                    errors.append(str(e))
-                    job.log("Error: %s" % e)
+                    account = _copy_database(config, job, db, state, errors, (local or {}).get("id") or 0)
+                if account is None:
                     continue
-                state["copied"][db["name"]] = account
             if site["config"] and db is site["config"]["db"]:
                 changes = _db_changes(db, account)
 
     if local and _on(config, "files"):
-        if changes:
-            _apply_changes(job, item, site, local["path"], changes)
+        if site["config"]:
+            _apply_changes(job, item, site, os.path.normpath(local["path"]), changes)
         job.step(item, "Finishing")
         _finish(config, job, item, site, local)
     elif changes:
@@ -542,7 +778,8 @@ def _migrate(config, job, item, site, state, number):
 def _local_path(site, kind):
     """Websites from aaPanel keep their folder, because links inside them often have the full path."""
     path = site["path"]
-    if kind == "aapanel" and os.path.dirname(path) == WEB_ROOT:
+    taken = any(os.path.normpath(s["path"] or "/") == path for s in core.read_local_sites())
+    if kind == "aapanel" and os.path.dirname(path) == WEB_ROOT and not taken:
         return path
     return os.path.join(WEB_ROOT, site["name"])
 
@@ -597,7 +834,7 @@ def _create(job, item, site, path, kind):
                               domain=domain + (":" + port if port else ""))
             except PanelError as e:
                 job.note(item, "The domain %s was not added: %s" % (domain, e))
-        _rewrite(job, item, site, kind)
+        _rewrite(job, item, site)
         if site.get("ssl"):
             _certificate(job, item, site)
         else:
@@ -605,18 +842,22 @@ def _create(job, item, site, path, kind):
     return local
 
 
-def _rewrite(job, item, site, kind):
+def _rewrite_rules(name):
+    try:
+        with open(os.path.join(PANEL_PATH, "vhost/rewrite/%s.conf" % name)) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _rewrite(job, item, site):
     nginx = os.path.join(SETUP, "nginx/sbin/nginx")
     # Rules for Apache are in .htaccess files, which are copied with the website.
     choices = [text for text in (site.get("rewrite", "").strip(), REWRITES.get(site["app"], "")) if text]
     if not choices or not os.path.exists(nginx):
         return
     path = os.path.join(PANEL_PATH, "vhost/rewrite/%s.conf" % site["name"])
-    try:
-        with open(path) as f:
-            before = f.read()
-    except OSError:
-        before = ""
+    before = _rewrite_rules(site["name"])
 
     def write(content):
         with open(path, "w") as f:
@@ -706,14 +947,47 @@ def _db_changes(db, account):
     return changes
 
 
+def _repair_links(job, site, path):
+    """Links with the full path of the other server get the same place here."""
+    sources = [s for s in {site["path"], site.get("real_path") or site["path"]} if s != path]
+    count = 0
+    for folder, folders, files in os.walk(path) if sources else ():
+        for name in folders + files:
+            link = os.path.join(folder, name)
+            target = os.readlink(link) if os.path.islink(link) else ""
+            source = next((s for s in sources if target.startswith("/") and _inside(target, s)), None)
+            if source:
+                os.remove(link)
+                os.symlink(os.path.relpath(path + target[len(source):], folder), link)
+                count += 1
+    if count:
+        job.log("Links changed to the folder on this server: %d" % count)
+
+
 def _apply_changes(job, item, site, path, changes):
-    name = os.path.join(path, site["config"]["file"])
+    config = site["config"]
+    name = os.path.join(path, config["file"] or config["name"])
     try:
-        core.change_db_settings(name, site["config"]["kind"], changes)
-        job.log("Changed the database %s in %s." % (", ".join(sorted(changes)), name))
+        if not config["file"]:
+            if changes:
+                raise OSError(0, "the file is outside the website")
+            return
+        if not os.path.exists(name) or not _inside(os.path.realpath(name), os.path.realpath(path)):
+            # It was a link to a file outside the folder that was copied.
+            if not _inside(os.path.realpath(os.path.dirname(name)), os.path.realpath(path)):
+                raise OSError(0, "it is outside the website")
+            if os.path.lexists(name):
+                os.remove(name)
+            with open(name, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+                f.write(config["text"])
+            os.chmod(name, 0o640)
+            job.log("Copied %s from outside the website folder." % config["name"])
+        if changes:
+            core.change_db_settings(name, config["kind"], changes)
+            job.log("Changed the database %s in %s." % (", ".join(sorted(changes)), name))
     except OSError as e:
-        job.note(item, "The database settings in %s could not be changed (%s). Its new password is in aaPanel under "
-                       "Databases." % (name, e.strerror))
+        job.note(item, "The database settings in %s could not be changed (%s). The password of the database is in aaPanel "
+                       "under Databases." % (name, e.strerror))
 
 
 def _docroot(name):
@@ -731,6 +1005,8 @@ def _docroot(name):
 
 def _finish(config, job, item, site, local):
     path = os.path.normpath(local["path"])
+    if not os.path.isdir(path + site["run"]):
+        raise PanelError("The folder %s is not in the copy, so the website cannot work. See the log." % (path + site["run"]))
     # The panel wants the folder to exist, so this has to wait for the files.
     if site["run"] != "/" and _docroot(site["name"]) in ("", path):
         try:
@@ -740,7 +1016,9 @@ def _finish(config, job, item, site, local):
         except PanelError as e:
             job.note(item, "Set the running directory of the website to %s yourself. aaPanel said: %s" % (site["run"], e))
     with open(job.log_file, "a") as log:
-        result = core.finish_files(config, path, log, job.log_file)
+        artisan = os.path.join(path, site["app_run"]) if site["app_run"] else ""
+        result = core.finish_files(dict(config, artisan_dir=os.path.normpath(artisan) if artisan else ""), path, log,
+                                   job.log_file)
     if not result["chown_ok"]:
         job.note(item, "The owner of some files could not be changed to www.")
     if result["broken_symlinks"]:

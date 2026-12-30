@@ -410,9 +410,11 @@ def connect_ssh(config):
     ssh.connect(config.get("host"), **options)
     return ssh
 
-def run_remote_ssh_command(config, command, output_path=None):
+def run_remote_ssh_command(config, command, output_path=None, script=None):
     # Returns (ok, output, error). With output_path the output goes to that
     # file instead, so that a large database never has to fit in memory.
+    # script is the input of the command. Passwords belong there, because
+    # every user of the other server can see the command itself.
     if HAS_PARAMIKO:
         try:
             ssh = connect_ssh(config)
@@ -425,6 +427,10 @@ def run_remote_ssh_command(config, command, output_path=None):
                 reader = threading.Thread(target=lambda: errors.append(stderr.read()))
                 reader.daemon = True
                 reader.start()
+                if script is not None:
+                    stdin.write(script)
+                    stdin.flush()
+                stdin.channel.shutdown_write()
                 out_val = ""
                 if output_path:
                     with open_private(output_path) as f:
@@ -448,11 +454,12 @@ def run_remote_ssh_command(config, command, output_path=None):
     try:
         ssh_cmd, env, key_path = ssh_program(config)
         ssh_cmd = ssh_cmd + [f"{config.get('username') or 'root'}@{config.get('host')}", command]
+        data = (script or "").encode('utf-8')
         if output_path:
             with open_private(output_path) as f:
-                p = subprocess.run(ssh_cmd, env=env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.PIPE)
+                p = subprocess.run(ssh_cmd, env=env, input=data, stdout=f, stderr=subprocess.PIPE)
             return p.returncode == 0, "", p.stderr.decode('utf-8', 'ignore')
-        p = subprocess.run(ssh_cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.run(ssh_cmd, env=env, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         return p.returncode == 0, p.stdout.decode('utf-8', 'ignore'), p.stderr.decode('utf-8', 'ignore')
     except Exception as e:
         return False, "", str(e)
@@ -581,9 +588,27 @@ def saved_db_password(db_user):
     except sqlite3.Error:
         return ""
 
+def existing_db_account(db_name):
+    # The (user, password) that aaPanel has for a database on this server, or
+    # None when it has none that works
+    import sqlite3
+    try:
+        conn = sqlite3.connect("/www/server/panel/data/default.db")
+        try:
+            row = conn.execute("SELECT username, password FROM databases WHERE name = ?", (db_name,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    return tuple(row) if row and row[0] and row[1] and mysql_login_works(row[0], row[1]) else None
+
 def local_db_account(db_name, db_user, db_password):
     # The (user, password) for the copy of a database. It is the same as on
     # the other server, unless that would change an account that is in use.
+    # Without a known user it gets one with the name of the database.
+    if not db_user:
+        db_user = re.sub(r"\W", "_", db_name)[:32]
+        db_password = saved_db_password(db_user) or secrets.token_urlsafe(18)
     taken = db_user.lower() in RESERVED_DB_USERS
     if not taken and query_rows(f"SELECT User FROM mysql.user WHERE User = {sql_text(db_user)}"):
         taken = not mysql_login_works(db_user, db_password)
@@ -596,26 +621,43 @@ def local_db_account(db_name, db_user, db_password):
         password = secrets.token_urlsafe(18)
     return name, password
 
+def shell_script(body):
+    # For the input of "sh". The commands in it must not read the script itself.
+    return "main() {\n" + body + "\n}\nmain </dev/null\n"
+
+def db_sign_in(db):
+    # Shell code that sets the arguments and the password for mysql and mysqldump
+    where = ["-S", db["socket"]] if db.get("socket") else ["-h", db["host"], "-P", str(db["port"])]
+    return (f"MYSQL_PWD={shlex.quote(db['password'])}; export MYSQL_PWD\n"
+            "set -- " + " ".join(shlex.quote(x) for x in where + ["-u", db["user"]]))
+
 def copy_database(config, db, log, hosts=("localhost", "127.0.0.1"), site_id=0):
     # Copies one database from the other server. db has host, port, name, user
-    # and password, and maybe socket. Returns the (user, password) that works
-    # here, and raises RuntimeError with the reason when it fails.
+    # and password, and maybe socket. It can also have admin: shell code like
+    # that of db_sign_in() for an account that can read every database, or
+    # with is_admin False one that can read this database.
+    # Returns the (user, password) that works here, and raises RuntimeError
+    # with the reason when it fails.
     tag = secrets.token_hex(8)
     dump_path = os.path.join("/tmp", f"db_migrate_{config.get('task_id') or 'x'}_{tag}.sql")
-    where = ["-S", db["socket"]] if db.get("socket") else ["-h", db["host"], "-P", str(db["port"])]
-    options = " ".join(shlex.quote(x) for x in where + ["-u", db["user"], "--single-transaction", "--quick",
-                                                         "--no-tablespaces", db["name"]])
-    command = (f"MYSQL_PWD={shlex.quote(db['password'])}; export MYSQL_PWD; "
-               "for d in mysqldump mariadb-dump /www/server/mysql/bin/mysqldump; do "
-               f'if command -v "$d" >/dev/null 2>&1; then exec "$d" {options}; fi; done; '
-               "echo 'mysqldump is not installed on the other server' >&2; exit 1")
+    # Only an administrator can read the procedures and events
+    ways = [(db["admin"], " --routines --events" if db.get("is_admin", True) else "")] if db.get("admin") else []
+    if db.get("user"):
+        ways.append((db_sign_in(db), ""))
     try:
         log(f"Reading database {db['name']} from the other server...")
-        ok, _, err = run_remote_ssh_command(config, command, output_path=dump_path)
-        if not ok:
+        for sign_in, options in ways:
+            script = (sign_in + "\nfor d in mysqldump mariadb-dump /www/server/mysql/bin/mysqldump /usr/local/mysql/bin/mysqldump; do\n"
+                      '    if command -v "$d" >/dev/null 2>&1; then exec "$d" "$@" --single-transaction --quick --no-tablespaces'
+                      f"{options} --loose-set-gtid-purged=OFF {shlex.quote(db['name'])}; fi\ndone\n"
+                      "echo 'mysqldump is not installed on the other server' >&2; exit 1")
+            ok, _, err = run_remote_ssh_command(config, "sh", output_path=dump_path, script=shell_script(script))
+            if ok:
+                break
+        else:
             raise RuntimeError(f"The database {db['name']} could not be read: {err.strip() or 'unknown error'}")
         user, password = local_db_account(db["name"], db["user"], db["password"])
-        if user != db["user"]:
+        if db["user"] and user != db["user"]:
             log(f"The MySQL user {db['user']} is already in use on this server, so the copy gets the user {user}.")
         queries = f"CREATE DATABASE IF NOT EXISTS {sql_name(db['name'])} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
         for host in hosts:
@@ -1048,7 +1090,7 @@ def finish_files(config, local_dir, log_out, log_file):
 
     def run_laravel_commands():
         info = {"detected": False}
-        artisan_dir = find_artisan_dir(local_dir)
+        artisan_dir = config.get("artisan_dir") or find_artisan_dir(local_dir)
         if artisan_dir:
             log_out.write(f"Detected Laravel application (artisan found at {artisan_dir}).\n")
             info = {"detected": True, "artisan_dir": artisan_dir, "php_version": php_version, "commands": []}

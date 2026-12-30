@@ -99,6 +99,8 @@
     .site-more{font-size:12px;color:#666;overflow-wrap:anywhere}
     .site-off td,.site-off .site-name{color:#999}
     .ssh-table td.top{vertical-align:top}
+    .db-choice{display:block;padding:3px 0;font-size:13px;font-weight:400;overflow-wrap:anywhere}
+    .db-choice input{margin:0 6px 0 0;vertical-align:middle}
     .ssh-copy-container .ssh-table .left{text-align:left}
     .ssh-actions.with-hint{display:flex;align-items:center;gap:14px}
     .ssh-hint{font-size:13px;color:#666}
@@ -203,7 +205,7 @@
                     <div class="ssh-note" id="web-note" style="display: none; margin: 14px 0 0;"></div>
 
                     <div id="web-results" style="display: none; margin-top: 18px;">
-                        <table class="ssh-table">
+                        <table class="ssh-table" id="web-table">
                             <thead>
                                 <tr>
                                     <th class="site-check select-all"><input type="checkbox" id="web-select-all" aria-label="Select all websites" onchange="plugin_view.select_all_websites(this.checked)"></th>
@@ -222,7 +224,15 @@
                         </div>
                         <div class="ssh-toggle-container">
                             <label class="ssh-switch"><input type="checkbox" id="web-databases" checked onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
-                            <span>MySQL databases</span>
+                            <span>MySQL databases of the selected websites</span>
+                        </div>
+                        <div class="ssh-toggle-container">
+                            <label class="ssh-switch"><input type="checkbox" id="web-all-databases" onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
+                            <span id="web-all-databases-label">All MySQL databases on that server, also those without a website</span>
+                        </div>
+                        <div id="web-other-databases" style="display: none; margin: 8px 0 4px 42px;">
+                            <div id="web-database-list" style="max-height: 170px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px;"></div>
+                            <div class="ssh-hint" id="web-database-hint" style="margin-top: 5px;"></div>
                         </div>
                         <div class="ssh-toggle-container">
                             <label class="ssh-switch"><input type="checkbox" id="web-replace-databases" onchange="plugin_view.update_websites()"><span class="ssh-slider"></span></label>
@@ -726,6 +736,7 @@
 
     var plugin_view = {
         websites: [],
+        databases: [],
         active_task_id: null,
         status_polling_timer: null,
         active_local_dir: null,
@@ -763,6 +774,8 @@
         // The list belongs to one server: another server needs a new search.
         clear_websites: function() {
             this.websites = [];
+            this.databases = [];
+            $('#web-all-databases').prop('checked', false);
             $('#web-results').hide();
             $('#web-note').hide();
             this.update_websites();
@@ -807,14 +820,24 @@
                 }
                 self.scan_args = args;  // What was searched is what gets migrated, also if the form changes later.
                 self.websites = rdata.data.websites || [];
-                if (!self.websites.length) {
+                self.databases = rdata.data.databases || [];
+                if (!self.websites.length && !self.databases.length) {
                     self.web_note('No websites were found on this server. Enter the folder that has them and search again.');
                     return;
                 }
-                self.web_note('');
+                self.web_note(self.websites.length ? '' : 'No websites were found, but there are databases. Enter the folder that has the websites and search again to migrate those too.');
+                $('#web-table').toggle(self.websites.length > 0);
                 $('#web-list').html($.map(self.websites, self.website_row).join(''));
                 $('#web-select-all').prop('checked', false);
                 $('#web-list input').on('change', function() { self.update_websites(); });
+                $('#web-database-list').html($.map(self.databases, function(db, i) {
+                    var facts = (db.site ? ['used by ' + db.site] : []).concat(db.here ? ['already here'] : []);
+                    return '<label class="db-choice"><input type="checkbox" checked value="' + i + '">' + escape_html(db.name) +
+                        (facts.length ? ' <span class="site-more">(' + escape_html(facts.join(', ')) + ')</span>' : '') + '</label>';
+                }).join(''));
+                $('#web-database-list input').on('change', function() { self.update_websites(); });
+                $('#web-database-hint').text(rdata.data.all_databases ? 'Databases of the websites you selected are copied with those websites.' :
+                    'Only databases that this SSH user or one of the websites can open are listed. Sign in as root to see all of them.');
                 $('#web-results').show()[0].scrollIntoView({ block: 'start' });
                 self.update_websites();
             }, 120000);
@@ -829,6 +852,7 @@
             if (site.ssl) facts.push('SSL');
             if (!site.running) facts.push('Stopped');
             if (facts.length) details.push(facts.join(', '));
+            if (site.no_database) details.push('No database settings were found.');
             if (site.problem) details.push(site.problem + '.');
             var databases = $.map(site.databases, function(db) {
                 return escape_html(db.name) + (db.here ? ' <span class="site-more">(already here)</span>' : '');
@@ -852,31 +876,54 @@
             return $('#web-list input:checked').map(function() { return self.websites[this.value]; }).get();
         },
 
+        // All the databases the user ticked, or only those that do not come with a selected website
+        ticked_databases: function() {
+            var self = this;
+            if (!$('#web-all-databases').is(':checked')) return [];
+            return $('#web-database-list input:checked').map(function() { return self.databases[this.value]; }).get();
+        },
+
+        other_databases: function() {
+            var included = {};
+            if ($('#web-databases').is(':checked')) {
+                $.each(this.selected_websites(), function(i, site) { $.each(site.databases, function(j, db) { included['_' + db.name] = 1; }); });
+            }
+            return this.ticked_databases().filter(function(db) { return !included['_' + db.name]; });
+        },
+
         update_websites: function() {
+            var found = this.websites.length || this.databases.length;
             var count = this.websites.length ? this.selected_websites().length : 0;
-            var something = $('#web-files').is(':checked') || $('#web-databases').is(':checked');
-            $('#web-replace-databases').prop('disabled', !$('#web-databases').is(':checked'));
-            $('#web-start-btn').prop('disabled', !count || !something)
-                .text(count ? 'Migrate ' + count + (count === 1 ? ' website' : ' websites') : 'Migrate websites');
-            $('#web-hint').text(!this.websites.length ? 'Find the websites of a server first.' : !count ? 'Select the websites to migrate.' :
-                !something ? 'Choose files, databases or both.' : 'They are copied one after the other. You can close this window meanwhile.');
+            var others = found ? this.other_databases().length : 0;
+            var something = !count || $('#web-files').is(':checked') || $('#web-databases').is(':checked');
+            $('#web-all-databases').prop('disabled', !this.databases.length);
+            $('#web-other-databases').toggle($('#web-all-databases').is(':checked'));
+            $('#web-replace-databases').prop('disabled', !$('#web-databases').is(':checked') && !$('#web-all-databases').is(':checked'));
+            var parts = [];
+            if (count) parts.push(count + (count === 1 ? ' website' : ' websites'));
+            if (others) parts.push(others + (others === 1 ? ' database' : ' databases'));
+            $('#web-start-btn').prop('disabled', !parts.length || !something)
+                .text('Migrate ' + (parts.join(' and ') || 'websites'));
+            $('#web-hint').text(!found ? 'Find the websites of a server first.' : !parts.length ? 'Select what to migrate.' :
+                !something ? 'Choose files, databases or both.' : 'They are copied one after the other. You can close this window.');
         },
 
         start_websites: function() {
             var self = this;
             var sites = this.selected_websites();
+            var others = this.other_databases();
             var args = $.extend({}, this.scan_args, {
                 sites: $.map(sites, function(site) { return site.name; }).join(','),
                 files: $('#web-files').is(':checked') ? 1 : 0,
                 databases: $('#web-databases').is(':checked') ? 1 : 0,
                 replace_databases: $('#web-replace-databases').is(':checked') ? 1 : 0,
+                other_databases: JSON.stringify($.map(this.ticked_databases(), function(db) { return db.name; })),
                 exclude_folders: $('#web-exclude').val().trim()
             });
             var existing = args.files ? $.map(sites, function(site) { return site.here ? site.name : null; }) : [];
-            var replaced = args.databases && args.replace_databases ? $.map(sites, function(site) {
-                return $.map(site.databases, function(db) { return db.here ? db.name : null; });
-            }) : [];
-            var message = 'Migrate ' + sites.length + (sites.length === 1 ? ' website' : ' websites') + ' to this server?';
+            var replaced = args.replace_databases ? $.map((args.databases ? $.map(sites, function(site) { return site.databases; }) : []).concat(others),
+                function(db) { return db.here ? db.name : null; }) : [];
+            var message = $('#web-start-btn').text() + ' to this server?';
             if (existing.length) message += '<br><br>These websites already exist here. Their files are overwritten: <b>' + escape_html(existing.join(', ')) + '</b>';
             if (replaced.length) message += '<br><br>The data in these databases on this server is replaced: <b>' + escape_html(replaced.join(', ')) + '</b>';
 

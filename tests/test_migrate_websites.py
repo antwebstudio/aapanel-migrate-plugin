@@ -1,6 +1,8 @@
 """Run with: python3 -m unittest discover tests"""
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -66,9 +68,137 @@ class FindingWebsites(unittest.TestCase):
     def test_names_from_the_other_server_cannot_become_paths(self):
         rows = [{"id": i, "name": name, "path": "/www/wwwroot/x%d" % i, "status": "1", "ps": "", "project_type": "PHP",
                  "domains": [], "conf": ""} for i, name in enumerate(["../../etc/x", "a/b", "good.example", "..", "with-dash"])]
-        with mock.patch.object(m, "_run_script", return_value="@@json" + json.dumps({"sites": rows, "databases": []})):
-            sites = m._aapanel({}, [])
+        with mock.patch.object(m, "remote", return_value="@@json" + json.dumps(
+                {"sites": rows, "databases": [], "mysql_root": ""})):
+            sites, _, _ = m._aapanel({}, [])
         self.assertEqual([bool(s.get("problem")) for s in sites], [True, True, False, True, False])
+
+
+LARAVEL = "DB_CONNECTION=mysql\nDB_DATABASE=shop\nDB_USERNAME=shop\nDB_PASSWORD=pw\n"
+
+
+class ChoosingTheFolder(unittest.TestCase):
+    """Runs the real shell script on real folders and links."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = os.path.realpath(folder.name)
+        for name in ("HOMES", "SHARED_FOLDERS"):
+            rule = "%s(%s)|/|%s" % (re.escape(self.root), getattr(m, name), re.escape(self.root))
+            self.enterContext(mock.patch.object(m, name, rule))
+
+    def make(self, *files):
+        for name in files:
+            name, _, text = name.partition(":")
+            os.makedirs(os.path.dirname(self.root + name), exist_ok=True)
+            with open(self.root + name, "w") as f:
+                f.write(text)
+
+    def link(self, name, target):
+        os.makedirs(os.path.dirname(self.root + name), exist_ok=True)
+        os.symlink(target.replace("ROOT", self.root), self.root + name)
+
+    def look(self, *docroots, kind="server", path=None):
+        sites = [{"domains": ["s%d.example" % i], "name": "s%d.example" % i, "docroot": self.root + d, "php": "",
+                  "path": self.root + (path or d)} for i, d in enumerate(docroots)]
+
+        def remote(config, command, script=None):
+            return subprocess.run(command, shell=True, input=script, stdout=subprocess.PIPE, universal_newlines=True).stdout
+        with mock.patch.object(m, "remote", remote):
+            return m._look_inside({}, kind, sites)
+
+    def check(self, site, path, run, config="", database="shop"):
+        self.assertEqual(site.get("problem"), None)
+        self.assertEqual((site["path"][len(self.root):], site["run"]), (path, run))
+        self.assertEqual((site["config"] or {}).get("file", ""), config)
+        self.assertEqual([d["name"] for d in site["databases"]], [database] if database else [])
+
+    def deployer(self, base, env="../../shared/.env"):
+        self.make(base + "/releases/12/artisan", base + "/releases/12/public/index.php", base + "/shared/.env:" + LARAVEL,
+                  base + "/shared/storage/app/x")
+        self.link(base + "/releases/12/.env", env)
+        self.link(base + "/releases/12/storage", "../../shared/storage")
+        self.link(base + "/current", "releases/12")
+
+    def test_directadmin_with_deployer(self):
+        base = "/home/u/domains/shop.example"
+        self.deployer(base)
+        self.link(base + "/public_html", "./current/public")
+        self.link(base + "/private_html", "./public_html")
+        site, = self.look(base + "/public_html", base + "/private_html")
+        self.check(site, base, "/public_html", "releases/12/.env")
+        self.assertEqual((site["app"], site["domains"]), ("laravel", ["s0.example", "s1.example"]))
+
+    def test_deployer_with_full_paths(self):
+        self.deployer("/var/www/shop", "ROOT/var/www/shop/shared/.env")
+        site, = self.look("/var/www/shop/current/public")
+        self.check(site, "/var/www/shop", "/current/public", "current/.env")
+
+    def test_cpanel_home_with_a_link_to_the_app(self):
+        self.deployer("/home/u/shop")
+        self.link("/home/u/public_html", "shop/current/public")
+        site, = self.look("/home/u/public_html")
+        self.check(site, "/home/u/shop", "/current/public", "releases/12/.env")
+
+    def test_link_to_a_folder_somewhere_else(self):
+        self.make("/srv/shop/artisan", "/srv/shop/.env:" + LARAVEL, "/srv/shop/public/index.php")
+        self.link("/var/www/html/shop", "ROOT/srv/shop/public")
+        self.check(self.look("/var/www/html/shop")[0], "/srv/shop", "/public", ".env")
+
+    def test_other_programs_above_the_web_root(self):
+        self.make("/var/www/api/composer.json", "/var/www/api/.env:" + LARAVEL, "/var/www/api/web/index.php")
+        self.check(self.look("/var/www/api/web")[0], "/var/www/api", "/web", ".env")
+
+    def test_aapanel_website_folder_is_the_public_folder(self):
+        base = "/www/wwwroot/shop.example"
+        self.make(base + "/artisan", base + "/.env:" + LARAVEL, base + "/public/index.php")
+        self.check(self.look(base + "/public", kind="aapanel")[0], base, "/public", ".env")
+
+    def test_aapanel_website_with_releases(self):
+        base = "/www/wwwroot/shop.example"
+        self.deployer(base)
+        self.check(self.look(base + "/current/public", kind="aapanel", path=base)[0], base, "/current/public", "current/.env")
+
+    def test_plain_websites_stay_as_they_are(self):
+        wordpress = ":define('DB_NAME', 'shop'); define('DB_USER', 'shop');"
+        self.make("/home/u/public_html/wp-config.php" + wordpress, "/home/u/public_html/index.php", "/home/u/.env:X=1",
+                  "/var/www/html/index.php", "/var/www/composer.json", "/home/u/domains/a.example/public_html/index.html")
+        blog, page, static = self.look("/home/u/public_html", "/var/www/html", "/home/u/domains/a.example/public_html")
+        self.check(blog, "/home/u/public_html", "/", "wp-config.php")
+        self.check(page, "/var/www/html", "/", database="")
+        self.check(static, "/home/u/domains/a.example/public_html", "/", database="")
+        self.assertEqual([s["no_database"] for s in (blog, page, static)], [False, True, False])
+
+    def test_an_app_directly_in_a_home_folder_is_refused(self):
+        self.make("/home/u/artisan", "/home/u/public_html/index.php")
+        self.assertIn("Use Folder Sync", self.look("/home/u/public_html")[0]["problem"])
+
+    def test_other_websites_inside_are_left_out_unless_needed(self):
+        base = "/home/u/domains/shop.example"
+        self.deployer(base + "/v2")
+        self.link(base + "/public_html", "v2/current/public")
+        self.make(base + "/old/index.php", base + "/v2/releases/12/public/blog/index.php")
+        shop, old, blog = self.look(base + "/public_html", base + "/old", base + "/public_html/blog")
+        self.check(shop, base, "/public_html", "v2/releases/12/.env")
+        self.assertEqual(shop["exclude"], ["/old", "/public_html/blog"])
+
+    def test_links_are_repaired(self):
+        self.deployer("/new", "/var/www/shop/shared/.env")
+        self.link("/new/outside", "/etc/hosts")
+        m._repair_links(mock.Mock(), {"path": "/var/www/shop"}, self.root + "/new")
+        self.assertEqual(os.readlink(self.root + "/new/releases/12/.env"), "../../shared/.env")
+        self.assertEqual(os.readlink(self.root + "/new/outside"), "/etc/hosts")
+
+    def test_settings_are_never_written_outside_the_website(self):
+        self.make("/victim:keep", "/new/index.php")
+        self.link("/new/.env", "ROOT/victim")
+        site = {"config": {"file": ".env", "name": ".env", "kind": "env", "text": LARAVEL}}
+        m._apply_changes(mock.Mock(), {}, site, self.root + "/new", {"password": "changed"})
+        with open(self.root + "/victim") as f:
+            self.assertEqual(f.read(), "keep")
+        with open(self.root + "/new/.env") as f:
+            self.assertEqual(core.db_from_env(f.read())["password"], "changed")
 
 
 class DatabaseSettings(unittest.TestCase):
@@ -110,8 +240,20 @@ class DatabaseSettings(unittest.TestCase):
                 site["name"] = "shop.example"
                 with self.assertRaisesRegex(panel_api.PanelError, "stopped"):
                     m._migrate({"databases": 1, "replace_databases": 1}, mock.Mock(), {}, site,
-                               {"kind": "server", "copied": {}, "before": before}, 0)
+                               {"kind": "server", "copied": {}, "tried": set(), "before": before}, 0)
                 self.assertEqual(query.called, removed)
+
+    def test_a_database_that_stays_keeps_its_own_account(self):
+        db = {"name": "shop", "user": "u", "password": "p", "host": "localhost", "port": "3306"}
+        site = {"name": "shop.example", "databases": [db], "config": {"db": db}, "path": "/x"}
+        for account, changes in ((("shop_local", "q"), {"user": "shop_local", "password": "q"}), (("u", "p"), {}), (None, {})):
+            with mock.patch.object(core, "existing_db_account", return_value=account), \
+                    mock.patch.object(core, "read_local_sites", return_value=[{"name": "shop.example", "path": "/x", "id": 1}]), \
+                    mock.patch.multiple(m, _copy_files=mock.DEFAULT, _rewrite=mock.DEFAULT, _finish=mock.DEFAULT,
+                                        _repair_links=mock.DEFAULT, _apply_changes=mock.DEFAULT) as calls:
+                m._migrate({"databases": 1, "files": 1}, mock.Mock(), {}, site,
+                           {"kind": "server", "copied": {}, "tried": set(), "before": {"shop": True}}, 0)
+                self.assertEqual(calls["_apply_changes"].call_args[0][-1], changes)
 
 
 class PanelApi(unittest.TestCase):

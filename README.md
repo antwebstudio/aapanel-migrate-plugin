@@ -3,6 +3,10 @@
 Migrate websites with their databases from another server to an aaPanel server. The other server can run aaPanel, cPanel, or
 plain Nginx or Apache. You can also copy a single folder or database.
 
+A website is copied with its whole app, not only the public folder, also when the public folder is a link into a release
+(`public_html` → `current/public`). Its database comes from the settings of the website: `.env`, `wp-config.php` or aaPanel.
+Turn on **All MySQL databases on that server** to copy the other databases too. Sign in as root to see all of them.
+
 ## Install
 
 1. Download [`dist/antweb_ssh_migrate.zip`](dist/antweb_ssh_migrate.zip). Do not unpack it.

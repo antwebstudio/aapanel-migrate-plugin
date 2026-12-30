@@ -159,10 +159,11 @@ class bt_main {
     public function start_websites() {
         $params = $this->read_params();
         $sites = array_filter(explode(",", isset($params['sites']) ? $params['sites'] : ""));
+        $databases = isset($params['other_databases']) ? json_decode($params['other_databases'], true) : [];
         $message = "";
-        if (!$sites) {
-            $message = "Choose at least one website.";
-        } elseif (empty($params['files']) && empty($params['databases'])) {
+        if (!$sites && !$databases) {
+            $message = "Choose at least one website or database.";
+        } elseif ($sites && empty($params['files']) && empty($params['databases'])) {
             $message = "Choose files, databases or both.";
         } elseif (empty($params['node_id']) && empty($params['host'])) {
             $message = "Choose a server first.";
@@ -174,6 +175,9 @@ class bt_main {
             return ["status" => false, "message" => $message, "msg" => $message];
         }
         $label = count($sites) === 1 ? reset($sites) : count($sites) . " websites";
+        if ($databases) {
+            $label = ($sites ? $label . " and " : "") . count($databases) . (count($databases) === 1 ? " database" : " databases");
+        }
         return $this->launch_task("copy_websites", $params, $label, "/www/wwwroot", ["kind" => "websites"]);
     }
 
